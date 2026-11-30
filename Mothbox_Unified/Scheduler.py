@@ -2297,6 +2297,8 @@ elif mode == "ACTIVE":
     log_ok("Mode is ACTIVE -- session running.")
 elif mode == "HI_POW":
     log_ok("Mode is HI POWER -- wifi on, never sleeps, lights and photos follow the schedule.")
+else:
+    log_warn(f"Unrecognised mode: {mode}")
 
 if settings.get("cloud_upload"):
     if mode == "HI_POW":
@@ -2304,8 +2306,6 @@ if settings.get("cloud_upload"):
     else:
         log_warn(f"Cloud upload is on, but the box is in {mode} mode: uploads only run in HI POWER "
                  f"(the HI switch, or hi_power_always in the settings).")
-else:
-    log_warn(f"Unrecognised mode: {mode}")
 
 
 

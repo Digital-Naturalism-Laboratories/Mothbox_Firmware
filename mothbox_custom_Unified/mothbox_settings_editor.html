@@ -1594,8 +1594,8 @@ function drawSchedule(wd, hrs, mins, runtime, interval) {
   axis.innerHTML = "<div></div><div><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>";
   tl.appendChild(axis);
 
-  /* --- what one night adds up to ---
-     A night runs from noon to the following noon, which is how TakePhoto.py
+  /* --- what one session adds up to ---
+     A session (one night) runs from noon to the following noon, which is how TakePhoto.py
      files photos into folders: a dusk-to-dawn run is one night, not two
      half-nights either side of midnight. */
   const nights = Array.from({ length: 7 }, () => []);   /* index = weekday the night starts on */
@@ -1633,17 +1633,17 @@ function drawSchedule(wd, hrs, mins, runtime, interval) {
   };
 
   const stats = [
-    [dur > 0 ? span((n) => n.minutes, (m) => (m / 60).toFixed(1)) + " h" : "—", "hours run / night"],
-    [countedPhotos ? span((n) => n.photos, (v) => v.toLocaleString()) : "—", "photos / night"],
-    [span((n) => n.sessions, String), "capture windows / night"],
+    [dur > 0 ? span((n) => n.minutes, (m) => (m / 60).toFixed(1)) + " h" : "—", "hours run / session"],
+    [countedPhotos ? span((n) => n.photos, (v) => v.toLocaleString()) : "—", "photos / session"],
+    [span((n) => n.sessions, String), "capture windows / session"],
     [shotsPerSession !== null ? shotsPerSession : "—", "photos / capture window"],
-    [perNight.length, "nights / week"],
+    [perNight.length, "sessions / week"],
     [photosPerWeek !== null ? photosPerWeek.toLocaleString() : "—", "photos / week"]
   ];
   $("schedstats").innerHTML = stats.map(([v, l]) =>
     '<div class="stat"><strong>' + v + "</strong><span>" + l + "</span></div>").join("");
   $("statnote").textContent = perNight.length
-    ? "A night runs noon to noon, the same way the Mothbox groups photos into folders, so an evening and the early hours after it count as one night."
+    ? "A session runs noon to noon, the same way the Mothbox groups photos into folders, so an evening and the early hours after it count as one session."
     : "";
 
   /* overlap and sanity warnings */
