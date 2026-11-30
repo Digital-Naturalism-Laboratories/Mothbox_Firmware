@@ -841,29 +841,38 @@ def store_ambient_lux(state):
     return lux
 
 
-def dim_for_pseudo_global(state):
+def pseudo_global_light_check(state):
     """
-    Mothbeams off for a pseudo-global photo. With PGS_UseLightSensor on, the light
-    reading kept from the last calibration decides (taken now only if there is none
-    within the hour): too bright -> lights back on, normal photo.
+    With PGS_UseLightSensor on, the light reading kept from the last calibration decides
+    (taken now only if there is none within the hour): too bright -> normal photo.
+    The Mothbeams are NOT switched off here -- capture_one() switches them off only for
+    the two dark frames, about 1.4 s.
     Returns (still pseudo-global?, note).
     """
-    global _attract_dimmed
-    _attract_dimmed = True                  # warn_no_camera() turns them back on
-    mothbox_hw.attract_channels_off()       # dark before the sensor starts exposing
     if not PGS_CONFIG.get("use_light_sensor"):
         return True, ""
     lux = pseudo_global.stored_lux(state, time.time())
     when = "at calibration"
     if lux is None:
         lux, when = store_ambient_lux(state), "now"
+        mothbox_hw.attract_on()             # the reading needed them off for a moment
     if lux is None:
         return True, "light sensor unreadable -- going ahead (the dark-frame check still applies)"
     if lux > PGS_CONFIG["max_lux"]:
-        mothbox_hw.attract_on()
-        _attract_dimmed = False
         return False, f"light sensor read {lux} lux {when}, above PGS_MaxLux {PGS_CONFIG['max_lux']}"
     return True, f"light sensor read {lux} lux {when}"
+
+
+def _pgs_lights_off():
+    global _attract_dimmed
+    _attract_dimmed = True                  # warn_no_camera() turns them back on
+    mothbox_hw.attract_channels_off()
+
+
+def _pgs_lights_on():
+    global _attract_dimmed
+    mothbox_hw.attract_on()
+    _attract_dimmed = False
 
 
 def restore_normal_controls():
@@ -878,9 +887,9 @@ def restore_normal_controls():
 
 def take_pseudo_global_frames(PILs, metadatas, infos, state):
     """
-    Pseudo-global shutter: attract lights off (already, before the camera started), an
-    exposure longer than the readout, the flash fired for PGS_FlashUs while every row is
-    open. Returns (True, "") with the frames kept, or (False, reason) for a normal photo.
+    Pseudo-global shutter: an exposure longer than the readout, the attract lights off
+    for just the dark frame and the flashed frame (~1.4 s), and the flash fired for
+    PGS_FlashUs while every row is open. Returns (True, "") with the frames kept, or (False, reason) for a normal photo.
     """
     cfg = PGS_CONFIG
     # The readout: the frame time while the camera still runs at its fastest.
@@ -915,12 +924,18 @@ def take_pseudo_global_frames(PILs, metadatas, infos, state):
     _arm_flash_watchdog()
     try:
         for i, p in enumerate(pulses):
+            # Mothbeams off just before the first dark frame, back on once the last
+            # flashed frame is read out (HDR frames in between stay dark).
             req, info = pseudo_global.capture_one(
                 _CameraWithWait(), fire, p, timing, _luma_of, sync=cfg["sync"],
                 target=state["target_luma"], ambient_limit=cfg["ambient_limit"],
-                timeout_s=CAPTURE_TIMEOUT_S)
+                timeout_s=CAPTURE_TIMEOUT_S,
+                lights_off=_pgs_lights_off if i == 0 else None,
+                lights_on=_pgs_lights_on if i == len(pulses) - 1 else None)
             if req is None:
                 why = info.get("reason", "?")
+                if info.get("detail"):
+                    why = f"{why}: {info['detail']}"
                 if why == "ambient":
                     why = (f"too much ambient light (dark frame {info.get('ambient')} vs target "
                            f"{state['target_luma']}, limit {cfg['ambient_limit']})")
@@ -939,8 +954,8 @@ def take_pseudo_global_frames(PILs, metadatas, infos, state):
     finally:
         pulser.close()
         flashOff()                      # pin low through mothbox_hw too; disarms the watchdog
-        if mothbox_hw is not None:
-            mothbox_hw.attract_on()     # the Mothbeams back on for the insects
+        if _attract_dimmed and mothbox_hw is not None:
+            _pgs_lights_on()            # an HDR frame failed with the Mothbeams still off
         pseudo_global.save_state(PGS_STATE_PATH, state)
 
 
@@ -987,7 +1002,7 @@ def takePhoto_Manual():
     pgs_on, pgs_why, pgs_state = pseudo_global_plan()
     pgs_ref = pgs_on and needs_reference(pgs_state)
     if pgs_on and not pgs_ref:
-        pgs_on, note = dim_for_pseudo_global(pgs_state)     # Mothbeams off before the sensor starts
+        pgs_on, note = pseudo_global_light_check(pgs_state)
         pgs_why = note if not pgs_on else (pgs_why + (f"; {note}" if note else ""))
 
     time.sleep(1)
@@ -998,7 +1013,7 @@ def takePhoto_Manual():
     if pgs_ref:
         # Calibration pass 2 (lights on, not saved), then dark for the photo itself.
         measure_reference_frame(pgs_state)
-        pgs_on, note = dim_for_pseudo_global(pgs_state)
+        pgs_on, note = pseudo_global_light_check(pgs_state)
         pgs_why = note if not pgs_on else (pgs_why + (f"; {note}" if note else ""))
     print(f"[TakePhoto] pseudo-global shutter {'ON' if pgs_on else 'off'}: {pgs_why}")
     # Saved photos say how they were taken: pseudo-global, or why not while it is enabled.

@@ -142,16 +142,19 @@ def luma_thirds(array, width=None, height=None, step=64):
     """
     import numpy as np
     a = np.asarray(array)
+    # Pick the sparse grid FIRST: averaging the colour channels of a whole 64 MP RGB
+    # frame would build a 512 MB float array and take seconds.
     if a.ndim == 2:                       # YUV420: Y plane first
         h = height or (a.shape[0] * 2 // 3)
         w = width or a.shape[1]
-        y = a[:h, :w]
+        y = a[:h:step, :w:step]
     else:
-        y = a[..., :3].mean(axis=2) if a.shape[2] >= 3 else a[..., 0]
+        sub = a[::step, ::step]
+        y = sub[..., :3].mean(axis=2) if sub.shape[2] >= 3 else sub[..., 0]
     h = y.shape[0]
     thirds = []
     for i in range(3):
-        part = y[i * h // 3:(i + 1) * h // 3:step, ::step]
+        part = y[i * h // 3:(i + 1) * h // 3]
         thirds.append(float(part.mean()) / 255.0 if part.size else 0.0)
     return thirds
 
@@ -325,11 +328,29 @@ def realtime_priority(on):
 
 
 # -------------------------------------------------------------- capture --
+def exposure_start_ns(ts_ns, exposure_us, sync):
+    """When row 0 of a frame starts exposing, for a frame whose SensorTimestamp is ts_ns."""
+    return int(ts_ns) if sync == "soe" else int(ts_ns - exposure_us * 1000)
+
+
+LIGHTS_OFF_MARGIN_NS = 60_000_000      # switch the Mothbeams off this long before the dark frame
+
+
 def capture_one(picam2, fire, pulse_us, timing, luma_of, sync="sof", clock=None, wait=wait_until,
-                target=None, ambient_limit=0.25, timeout_s=20, log=print):
+                target=None, ambient_limit=0.25, timeout_s=20, log=print,
+                lights_off=None, lights_on=None):
     """
     One pseudo-global frame. The camera must already be running with the exposure and
-    frame duration from plan_timing() and the attract lights off.
+    frame duration from plan_timing(). The Mothbeams stay ON while the long exposure
+    settles; they go off only for the two frames that matter:
+
+      frame a   dark, no flash   -> measures the ambient light
+      frame m   dark, flashed    -> the photo (the next delivered frame after a)
+
+    Every frame is predicted from the sensor's own steady frame timing, so the lights
+    go off just before frame a starts exposing (lights_off) and come back on as soon as
+    frame m has been read out (lights_on): about 1.4 s dark, not the whole photo.
+    Pass lights_off/lights_on as None when the lights are already off (HDR frames).
 
       picam2.capture_request(wait=...) -> request with get_metadata() / release()
       fire(pulse_us)   fires the flash
@@ -343,8 +364,7 @@ def capture_one(picam2, fire, pulse_us, timing, luma_of, sync="sof", clock=None,
     info = {"pulse_us": pulse_us, "exposure_us": timing["exposure_us"], "sync": sync}
     want_e = timing["exposure_us"]
 
-    # The frame before the flash: dark, so it measures the ambient light. Wait (a few
-    # frames) for the long exposure to take effect.
+    # Wait (lights still on) for the long exposure to take effect.
     req = None
     for _ in range(8):
         req = picam2.capture_request(wait=timeout_s)
@@ -356,53 +376,98 @@ def capture_one(picam2, fire, pulse_us, timing, luma_of, sync="sof", clock=None,
     if req is None:
         return None, {**info, "reason": "exposure did not settle"}
     md = req.get_metadata()
-    ts_k = int(md["SensorTimestamp"])
+    ts_prev = int(md["SensorTimestamp"])
     frame_ns = int(md.get("FrameDuration", timing["frame_us"]) * 1000)
-    ambient = sum(luma_of(req)) / 3.0
     req.release()
-    info["ambient"] = round(ambient, 4)
 
-    if ambient_too_bright(ambient, target, ambient_limit):
-        return None, {**info, "reason": "ambient"}
+    # One more frame for the real spacing between frames that reach us. With one camera
+    # buffer and little blanking a camera can deliver only every 2nd (or 3rd) sensor
+    # frame -- a flash aimed at a frame that is never delivered is lost.
+    req = picam2.capture_request(wait=timeout_s)
+    ts_k = int(req.get_metadata()["SensorTimestamp"])
+    req.release()
+    step_ns = ts_k - ts_prev
+    if not (0.5 * frame_ns < step_ns < 4.5 * frame_ns):
+        step_ns = frame_ns                # implausible gap: fall back to the frame duration
+    else:                                 # snap to a whole number of sensor frames
+        step_ns = max(1, round(step_ns / frame_ns)) * frame_ns
+    info["frame_ms"] = round(frame_ns / 1e6, 1)
+    info["delivered_every"] = round(step_ns / frame_ns)
 
     clock = clock or pick_clock(ts_k)
     if clock is None:
         return None, {**info, "reason": "clock"}
 
-    # Pick a frame far enough ahead to fire in time, and fire in the middle of its
-    # all-rows-open window.
-    j = 1
-    while True:
-        ts_m = ts_k + j * frame_ns
-        center = window_center_ns(ts_m, timing["exposure_us"], timing["readout_us"], sync)
-        if center - clock() > 15_000_000:
-            break
-        j += 1
-    log(f"[pseudo_global] firing {pulse_us} us assuming SensorTimestamp = "
-        f"{'start of readout (sof)' if sync == 'sof' else 'start of exposure (soe)'}")
-    wait(center - pulse_us * 500, clock)
-    info["pulse_measured_us"] = round(fire(pulse_us), 1)
+    # Frame a: the first delivered frame that starts exposing late enough to switch the
+    # lights off before it. Frame m, the flashed one, is the delivered frame after it.
+    ts_a = ts_k + step_ns
+    while exposure_start_ns(ts_a, want_e, sync) - clock() < LIGHTS_OFF_MARGIN_NS + 5_000_000:
+        ts_a += step_ns
+    ts_m = ts_a + step_ns
+    center = window_center_ns(ts_m, want_e, timing["readout_us"], sync)
 
-    # Collect that frame (skip earlier ones).
-    got = None
-    for _ in range(6):
-        r = picam2.capture_request(wait=timeout_s)
-        ts = int(r.get_metadata()["SensorTimestamp"])
-        if ts < ts_m - frame_ns // 2:
+    dark = got = None
+    seen = []
+    off_at = None
+    try:
+        if lights_off is not None:
+            wait(exposure_start_ns(ts_a, want_e, sync) - LIGHTS_OFF_MARGIN_NS, clock)
+            off_at = clock()
+            lights_off()
+        log(f"[pseudo_global] firing {pulse_us} us assuming SensorTimestamp = "
+            f"{'start of readout (sof)' if sync == 'sof' else 'start of exposure (soe)'}")
+        wait(center - pulse_us * 500, clock)
+        fired_at = clock()
+        info["pulse_measured_us"] = round(fire(pulse_us), 1)
+
+        # Collect the dark frame and the flashed frame. Measure the dark one at once and
+        # hand its buffer back, so the camera has it for the next frame.
+        for _ in range(8):
+            r = picam2.capture_request(wait=timeout_s)
+            ts = int(r.get_metadata()["SensorTimestamp"])
+            seen.append(round((ts - ts_m) / 1e6, 1))
+            if abs(ts - ts_a) <= frame_ns // 2:
+                dark = sum(luma_of(r)) / 3.0
+                r.release()
+                continue
+            if abs(ts - ts_m) <= frame_ns // 2:
+                got = r
+                break
             r.release()
-            continue
-        if ts <= ts_m + frame_ns // 2:
-            got = r
-        else:
-            r.release()
-        break
-    if got is None:
-        return None, {**info, "reason": "missed"}
+            if ts > ts_m:
+                break
+    finally:
+        if lights_on is not None:
+            lights_on()                   # frame m is read out (or it failed): lights back on
+    dark_s = (clock() - off_at) / 1e9 if off_at is not None else None
+    info["lights_off_s"] = round(dark_s, 2) if dark_s is not None else None
+    log(f"[pseudo_global] timing: frame {frame_ns / 1e6:.1f} ms, delivered every "
+        f"{info['delivered_every']} frame(s), fired {(fired_at - center) / 1e6:+.2f} ms from the "
+        f"window centre, frames seen at {seen} ms from the flashed one"
+        + (f", Mothbeams off {dark_s:.2f} s" if dark_s is not None else ""))
+
+    if dark is None or got is None:
+        if got is not None:
+            got.release()
+        which = "dark" if dark is None else "flashed"
+        return None, {**info, "reason": "missed", "detail": f"the {which} frame never arrived (seen {seen} ms)"}
+    info["ambient"] = round(dark, 4)
     thirds = luma_of(got)
     info["thirds"] = [round(t, 4) for t in thirds]
-    if not is_lit(thirds, ambient, target):
+    flashed = sum(thirds) / 3.0
+    if dark > flashed + 0.02:
+        # The dark frame is brighter than the flashed one: the flash landed a frame early.
+        other = "soe" if sync == "sof" else "sof"
+        log(f"[pseudo_global] the flash lit the frame BEFORE the photo (dark {dark:.3f}, photo "
+            f"{flashed:.3f}) -- SensorTimestamp is probably the other way: try PGS_Sync,{other}")
+        got.release()
+        return None, {**info, "reason": "missed", "detail": f"flash landed a frame early -- try PGS_Sync,{other}"}
+    if ambient_too_bright(dark, target, ambient_limit):
+        got.release()
+        return None, {**info, "reason": "ambient"}
+    if not is_lit(thirds, dark, target):
         log(f"[pseudo_global] the flash missed the frame (top/mid/bottom "
-            f"{[round(t, 3) for t in thirds]}, dark {ambient:.3f}) -- check PGS_Sync / PGS_WindowMs")
+            f"{[round(t, 3) for t in thirds]}, dark {dark:.3f}) -- check PGS_Sync / PGS_WindowMs")
         got.release()
         return None, {**info, "reason": "missed"}
     return got, info

@@ -4,7 +4,7 @@ The OwlSight is a rolling-shutter camera: it reads its rows out one after anothe
 
 A pseudo-global shutter freezes the insect anyway:
 
-1. The attract lights (Mothbeams) switch off before the sensor starts, so the scene is dark.
+1. The attract lights (Mothbeams) switch off for about 1.4 s, just long enough for two frames, so the scene is dark.
 2. The exposure is a little longer than the readout, so for a short time every row is exposing at once.
 3. The flash fires for about 0.8 ms in the middle of that time.
 
@@ -26,15 +26,15 @@ Every row sees the same 0.8 ms of light, so the photo behaves like a 0.8 ms glob
 
 ## How a photo works
 
-1. **Lights off, light sensor.** The Mothbeams switch off before the camera starts. If `PGS_UseLightSensor` is on, the light reading kept from the last calibration decides. Above `PGS_MaxLux`, the Mothbeams come back on and the photo is a normal one. An unreadable sensor is logged, and the photo goes ahead.
+1. **Light sensor.** If `PGS_UseLightSensor` is on, the light reading kept from the last calibration decides. Above `PGS_MaxLux`, the photo is a normal one. An unreadable sensor is logged, and the photo goes ahead. The Mothbeams stay on through all of this.
    - **How the reading is taken.** Ambient light changes little between calibrations, so the sensor is read once per calibration and kept in `pgs_state.txt`. Calibration turns the Mothbeams off for about a second first, so the sensor doesn't measure the box's own light. It uses the same reader Diagnostics logs with (`scripts/readLightSensor.py`).
    - **When it is read during a photo instead.** Only if there is no reading from the last hour, for example with auto-calibration off.
 2. **Readout.** The camera starts as before. The firmware reads the frame duration while the camera runs at its fastest, and takes that as the readout time R (an upper bound).
 3. **Exposure.** Exposure is R + window (for example 385 + 60 ms). The frame duration is a little more than that.
-4. **Ambient check.** One frame is taken in the dark, with no Mothbeams and no flash. It measures the ambient light. If it is too bright, the firmware takes a normal photo.
-5. **Flash timing.** The flash fires in the middle of the all-rows-open window of a frame about two frames ahead. The timing comes from the camera's `SensorTimestamp`, read as `PGS_Sync` says (`sof`, the start of readout, by default). The log says which reading was used.
+4. **Lights off, ambient check.** The Mothbeams stay on while the long exposure settles. The sensor's frames are evenly spaced, so the firmware predicts them: the Mothbeams switch off 60 ms before frame *a* starts exposing. Frame *a* is dark, with no flash, and measures the ambient light. If it is too bright, the photo is not kept and the firmware takes a normal photo.
+5. **Flash timing.** The flash fires in the middle of the all-rows-open window of frame *m*, the next frame after *a*. The timing comes from the camera's `SensorTimestamp`, read as `PGS_Sync` says (`sof`, the start of readout, by default). The log says which reading was used.
 6. **Missed flash.** The firmware checks that both the top and the bottom of the frame got the flash. If they did not, it logs that and takes the photo the normal way, rather than saving a dark or banded one.
-7. **Lights back on.** The Mothbeams come back on. The flash GPIO is used through `lgpio` only during the pulse, and is released after. (`pinctrl`, which the rest of the firmware uses, takes tens of ms per call.) The pulse itself runs at real-time priority when that is allowed.
+7. **Lights back on.** The Mothbeams come back on as soon as frame *m* has been read out, about 1.4 s after they went off (logged as `Mothbeams off … s`). If the dark frame comes out brighter than the photo, the flash landed a frame early, and the log suggests the other `PGS_Sync`. The flash GPIO is used through `lgpio` only during the pulse, and is released after. (`pinctrl`, which the rest of the firmware uses, takes tens of ms per call.) The pulse itself runs at real-time priority when that is allowed.
 
 **HDR.** HDR brackets the flash pulse (×1, ×2, ×½, …) rather than the exposure.
 
@@ -84,4 +84,4 @@ Nothing here has run on hardware yet. The logic is tested against a simulated ro
 9. **Two fallbacks that point at the setup, not the scene.** Each makes the photo fall back to normal:
    - `exposure did not settle`: the sensor would not run the ~0.45 s exposure (a lower cap in this mode).
    - `flash GPIO unavailable`: `lgpio` could not claim GPIO 19.
-10. **Timing and heat.** Each pseudo-global photo takes a few seconds longer: several ~0.45 s frames instead of ~1.1 ms ones. The Mothbeams are off for that time.
+10. **Timing and heat.** Each pseudo-global photo takes a few seconds longer: several ~0.45 s frames instead of ~1.1 ms ones. The Mothbeams are off for only two of them, about 1.4 s.

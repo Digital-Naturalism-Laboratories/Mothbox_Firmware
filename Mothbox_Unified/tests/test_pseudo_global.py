@@ -28,9 +28,16 @@ def check(label, got, want):
 
 class FakeCamera:
     """Rolling shutter on a simulated clock. SensorTimestamp = start of row 0's exposure
-    ('soe') or of its readout ('sof'), as the real camera may do either."""
+    ('soe') or of its readout ('sof'), as the real camera may do either.
 
-    def __init__(self, true_sync, readout_us, exposure_us, frame_us, ambient=0.01, settle_frames=0):
+    Like picamera2, the most recent finished frame waits for the next capture_request;
+    older ones nobody asked for are gone. isp_ms: processing after readout before a frame
+    is delivered. every: only every Nth sensor frame is delivered (one buffer).
+    The Mothbeams are on until lights_off() and again after lights_on(); a row that
+    exposes while they are on comes out bright (BEAM)."""
+
+    def __init__(self, true_sync, readout_us, exposure_us, frame_us, ambient=0.01, settle_frames=0,
+                 every=1, isp_ms=60):
         self.true_sync, self.R, self.E, self.F = true_sync, readout_us * 1000, exposure_us * 1000, frame_us * 1000
         self.now = 1_000_000_000_000
         self.t0 = self.now + 50_000_000
@@ -38,6 +45,9 @@ class FakeCamera:
         self.pulses = []
         self.ambient = ambient
         self.settle_frames = settle_frames
+        self.every = every
+        self.isp = int(isp_ms * 1e6)
+        self.beams = [(0, None)]             # (on, off) intervals; None = still on
 
     def clock(self):
         return self.now
@@ -50,24 +60,41 @@ class FakeCamera:
         self.now += int(micros * 1000)
         return float(micros)
 
+    def lights_off(self):
+        on, _ = self.beams[-1]
+        self.beams[-1] = (on, self.now)
+
+    def lights_on(self):
+        self.beams.append((self.now, None))
+
     def soe(self, n):
         return self.t0 + n * self.F
 
     def delivered(self, n):
-        return self.soe(n) + self.E + self.R           # readout of the last row done
+        return self.soe(n) + self.E + self.R + self.isp
 
     def capture_request(self, wait=None):
         n = self.next_frame
-        while self.delivered(n) < self.now:
-            n += 1                                      # frames finished while nobody asked are gone
+        while n % self.every:
+            n += 1
+        # skip to the most recent finished frame (older unrequested ones are gone)
+        while self.delivered(n + self.every) <= self.now:
+            n += self.every
         self.next_frame = n + 1
-        self.now = self.delivered(n)
+        self.now = max(self.now, self.delivered(n))
         return FakeRequest(self, n)
 
-    def row_lit(self, n, frac):
+    def rows(self, n, frac):
         start = self.soe(n) + frac * self.R
-        end = start + self.E
+        return start, start + self.E
+
+    def row_lit(self, n, frac):
+        start, end = self.rows(n, frac)
         return any(p0 >= start and p1 <= end for p0, p1 in self.pulses)
+
+    def row_beamed(self, n, frac):
+        start, end = self.rows(n, frac)
+        return any(on < end and (off is None or off > start) for on, off in self.beams)
 
 
 class FakeRequest:
@@ -84,9 +111,11 @@ class FakeRequest:
         self.released = True
 
 
+BEAM = 0.5
 def thirds_of(req):
     c = req.cam
-    return [0.45 if c.row_lit(req.n, f) else c.ambient for f in (0.0, 0.5, 1.0)]
+    return [min(1.0, c.ambient + (0.45 if c.row_lit(req.n, f) else 0) + (BEAM if c.row_beamed(req.n, f) else 0))
+            for f in (0.0, 0.5, 1.0)]
 
 
 READOUT = 385_000            # ~ OwlSight full resolution
@@ -95,26 +124,57 @@ check("exposure is longer than the readout by the window", timing["exposure_us"]
 check("frame duration covers the exposure", timing["frame_us"] > timing["exposure_us"], True)
 
 
-def run(true_sync, sync="sof", ambient=0.01, settle=0, target=0.4):
-    cam = FakeCamera(true_sync, READOUT, timing["exposure_us"], timing["frame_us"], ambient=ambient, settle_frames=settle)
+def run(true_sync, sync="sof", ambient=0.01, settle=0, target=0.4, every=1, isp_ms=60, lights=True):
+    cam = FakeCamera(true_sync, READOUT, timing["exposure_us"], timing["frame_us"], ambient=ambient, settle_frames=settle,
+                     every=every, isp_ms=isp_ms)
+    if not lights:
+        cam.lights_off()                  # HDR frames after the first: already dark
     req, info = pg.capture_one(cam, cam.fire, 800, timing, thirds_of, sync=sync, clock=cam.clock, wait=cam.wait,
-                               target=target, log=lambda *_: None)
+                               target=target, log=lambda *_: None,
+                               lights_off=cam.lights_off if lights else None,
+                               lights_on=cam.lights_on if lights else None)
     return cam, req, info
 
 
+def beams_off_s(cam):
+    return (cam.beams[1][0] - cam.beams[0][1]) / 1e9
+
+
 for true in ("sof", "soe"):
-    cam, req, info = run(true, sync=true)
-    check(f"[{true}] one flash, whole frame lit", (req is not None, len(cam.pulses), info.get("sync")), (True, 1, true))
-    check(f"[{true}] every row was open during the flash", all(cam.row_lit(req.n, f / 10) for f in range(11)), True)
+    for isp in (0, 60, 150):
+        cam, req, info = run(true, sync=true, isp_ms=isp)
+        tag = f"[{true}, isp {isp} ms]"
+        check(f"{tag} one flash, whole frame lit", (req is not None, len(cam.pulses), info.get("sync")), (True, 1, true))
+        check(f"{tag} every row was open during the flash", all(cam.row_lit(req.n, f / 10) for f in range(11)), True)
+        check(f"{tag} no Mothbeam light in the photo", any(cam.row_beamed(req.n, f / 10) for f in range(11)), False)
+        check(f"{tag} the dark frame really was dark", info.get("ambient"), 0.01)
+        check(f"{tag} Mothbeams off under 1.7 s (was 5-7 s)", beams_off_s(cam) < 1.7, True)
+        check(f"{tag} Mothbeams back on", cam.beams[-1][1] is None and len(cam.beams) == 2, True)
+
+for every in (2, 3):
+    for true in ("sof", "soe"):
+        cam, req, info = run(true, sync=true, every=every)
+        check(f"[{true}] camera delivers only every {every} frames: flash aimed at a delivered one",
+              (req is not None, info.get("delivered_every"), len(cam.pulses)), (True, every, 1))
 
 cam, req, info = run("soe", sync="sof")
-check("assumed the wrong timing: reported as missed, not saved dark", (req, info.get("reason"), len(cam.pulses)), (None, "missed", 1))
+check("assumed the wrong timing: reported as missed, not saved", (req, info.get("reason")), (None, "missed"))
+check("... and says which way to set PGS_Sync", "PGS_Sync,soe" in info.get("detail", ""), True)
+check("... and the Mothbeams are back on", cam.beams[-1][1], None)
+cam, req, info = run("sof", sync="soe")
+check("wrong timing the other way: missed, not saved", (req, info.get("reason")), (None, "missed"))
 
 cam, req, info = run("sof", ambient=0.3, target=0.4)
-check("too much ambient light: no flash, normal photo instead", (req, info.get("reason"), len(cam.pulses)), (None, "ambient", 0))
+check("too much ambient light: not saved, normal photo instead", (req, info.get("reason")), (None, "ambient"))
+check("... and the Mothbeams are back on", cam.beams[-1][1], None)
 
 cam, req, info = run("sof", settle=3)
 check("waits for the long exposure to take effect", (req is not None, req.n >= 3), (True, True))
+check("... with the Mothbeams on while it waits", beams_off_s(cam) < 1.7, True)
+
+cam, req, info = run("sof", lights=False)
+check("lights=None (HDR frames after the first): lights left alone, still dark",
+      (req is not None, len(cam.beams), cam.beams[0][1] is not None), (True, 1, True))
 
 # --- brightness ---
 check("same light: 1119 us x gain 2 -> 800 us pulse at gain 2.8", pg.pulse_and_gain(1119, 2.0, 800), (800, 2.797))
