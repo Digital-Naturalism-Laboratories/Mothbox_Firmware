@@ -51,7 +51,7 @@
 6) empty trash
 7) copy scripts to USB to send to github
 8) Check default schedule
-9) Check /boot/firmware/config.txt against mothbox_custom_Pro/reference_boot_config.txt
+9) Check /boot/firmware/config.txt against mothbox_custom_Unified/reference_boot_config.txt
 	(camera overlay, w1-gpio, i2c, spi + no_miso, USB current must all be present)
 	dtparam=rtc_bbat_vchg must NOT be there: coin cell charging is set at every boot from
 	rtc_battery in mothbox_settings.csv (regular = never charged, rechargeable = charged).

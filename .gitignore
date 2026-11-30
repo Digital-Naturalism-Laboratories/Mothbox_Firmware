@@ -1,2 +1,6 @@
 # macOS Finder metadata, at any depth
 .DS_Store
+
+# Python caches -- regenerated on every run, never commit them
+__pycache__/
+*.pyc
