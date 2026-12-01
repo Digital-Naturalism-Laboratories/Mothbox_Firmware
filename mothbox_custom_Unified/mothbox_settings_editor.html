@@ -290,6 +290,12 @@
         <div class="fielderr" id="e-hardware"></div>
       </div>
 
+      <div class="field">
+        <label class="lbl" for="f-gps">GPS module installed</label>
+        <div class="seg" id="f-gps" data-key="gps"></div>
+        <p class="hint">Only turn this on if you have added a GPS module. The box then reads it at every boot for its location (written into each photo) and the time. Off skips GPS entirely and saves about 10 seconds every boot.</p>
+      </div>
+
       <div class="field" id="wrap-rtc_battery">
         <label class="lbl" for="f-rtc_battery">Clock battery (coin cell)</label>
         <select id="f-rtc_battery" data-key="rtc_battery">
@@ -889,6 +895,7 @@ const DEFAULTS = [
   ["photo_interval", "2", " time in minutes between each photo. Default is 2 minutes"],
   ["backup_interval", "5", " time in minutes between backups of new photos to the USB drive. Default is 5 (valid 1-999). A final backup always runs at the end of every capture window regardless"],
   ["hardware", "auto", " auto detects a Mothbox Pro PCB or a DIY relay build at boot. Set to pro or diy to force it if detection ever guesses wrong"],
+  ["gps", "False", " True if a GPS module is installed: the box reads it at boot for its location and the time. False (default) skips GPS and saves about 10 seconds every boot"],
   ["device_type", "", " the device this Mothbox is (written by the settings editor as JSON): its type, attractors, targets and sensors. Written into every photo"],
   ["rtc_battery", "rechargeable", " the clock coin cell: regular (CR2032 - never charged) or rechargeable (ML2020/ML2032 - charged). Must match the cell in the box: charging a regular cell can make it leak and an uncharged rechargeable one runs down"]
 ];
@@ -898,7 +905,7 @@ const DEFAULTS = [
 const HANDLED = new Set(["autoname", "name", "timezone", "autoSystemTime", "manualTime",
   "runtime", "weekday", "hour", "minute", "bat_voltage", "bat_Wh",
   "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "photo_interval",
-  "backup_interval", "hardware", "rtc_battery", "second", "device_type",
+  "backup_interval", "hardware", "gps", "rtc_battery", "second", "device_type",
   "hi_power_always", "cloud_upload", "cloud_when", "cloud_interval", "cloud_bwlimit",
   "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
   "cloud_token"   /* an early placeholder, never used: kept in old files, not shown */
@@ -1079,7 +1086,7 @@ function escapeHtml(s) {
  * ------------------------------------------------------------------ */
 function buildStaticControls() {
   /* boolean segmented controls */
-  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"]].forEach(([id, key]) => {
+  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
     const box = $(id);
     box.innerHTML = "";
     [["True", "Yes"], ["False", "No"]].forEach(([val, label]) => {
@@ -1236,7 +1243,7 @@ function doRefresh(skipEl) {
   const errors = [];
 
   /* --- booleans --- */
-  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"]].forEach(([id, key]) => {
+  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
     const v = getVal(key);
     const on = isTrue(v);
     $(id).querySelectorAll("button").forEach((b) => {

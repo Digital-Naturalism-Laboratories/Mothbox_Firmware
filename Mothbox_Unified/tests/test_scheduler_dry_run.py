@@ -58,6 +58,11 @@ SCENARIOS = {
     "always_on": dict(start=(2026, 11, 5, 12, 0), csv={"hour": "0", "runtime": "1440"}, stop_after_s=6 * 3600),
     # Debug switch on
     "debug": dict(start=(2026, 11, 5, 12, 0), switches={"Debug": 1}),
+    # gpsd reports a device (as on boxes with a serial port in its config, GPS or not):
+    # gps off (the default) must skip GPS.py and its 10 s wait; gps on must read it
+    "gps_off": dict(start=(2026, 11, 5, 18, 56), csv={"runtime": "60"}, gpsd_devices=1, stop_after_s=600),
+    "gps_on": dict(start=(2026, 11, 5, 18, 56), csv={"runtime": "60", "gps": "True"}, gpsd_devices=1,
+                   stop_after_s=600),
 }
 
 REMAP = ("/run/", "/sys/", "/proc/", "/etc/", "/boot/firmware/", "/home/pi/", "/var/lib/mothbox/")
@@ -158,6 +163,26 @@ def child(name, out_path):
     shutil.disk_usage = lambda p: shutil._ntuple_diskusage(128 * 2**30, 128 * 2**30 - free, free)
     real_which = shutil.which
     shutil.which = lambda c, *a, **kw: "/usr/bin/" + c if c == "rpicam-hello" else real_which(c, *a, **kw)
+    if "gpsd_devices" in sc:                            # a gpsd answering ?DEVICES;
+        import socket
+        class FakeGpsd:
+            def __init__(self, *a, **kw):
+                self.sent = False
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def settimeout(self, t):
+                pass
+            def sendall(self, data):
+                pass
+            def recv(self, n):
+                if self.sent:
+                    return b""
+                self.sent = True
+                devs = [{"path": f"/dev/ttyAMA{i}"} for i in range(sc["gpsd_devices"])]
+                return (json.dumps({"class": "DEVICES", "devices": devs}) + "\n").encode()
+        socket.create_connection = FakeGpsd
     os.kill = lambda pid, sig: rec("kill", f"{pid} signal {sig}")
     os.killpg = lambda pid, sig: rec("killpg", f"{pid} signal {sig}")
 
@@ -423,6 +448,14 @@ def main():
               (r["files"]["mode"], r["files"]["nextwake"], r["files"]["session"].splitlines()[0]),
               ("mode=STANDBY", "nextwake=" + epoch(2026, 11, 5, 23, 58), "phase=standby"))
         check("friend: no schedule errors", r["files"]["schedule_errors"], "errors=")
+
+    if want("gps_off"):
+        r = run("gps_off", verbose)
+        check("gps_off: gpsd reports a device, but gps is off -> GPS.py never runs",
+              find(r, "popen", "GPS.py"), [])
+    if want("gps_on"):
+        r = run("gps_on", verbose)
+        check("gps_on: gps,True and a device -> GPS.py is read", len(find(r, "popen", "GPS.py")), 1)
 
     if want("standby"):
         r = run("standby", verbose)

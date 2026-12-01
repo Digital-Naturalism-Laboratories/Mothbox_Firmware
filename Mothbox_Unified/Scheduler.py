@@ -526,6 +526,7 @@ SETTING_DEFAULTS = {
     "bat_20perVolts": 1.0,
     "rtc_battery":  None,   # None = row missing: leave charging as config.txt set it
     "hi_power_always": False,  # Active runs as HI POWER (for a DIY, which has no HI switch)
+    "gps": False,              # a GPS module is installed: read it at boot (else skip, ~10 s saved)
     "cloud_upload": False,     # Cloud_Backup.py uploads photos (HI POWER only)
 }
 
@@ -647,6 +648,8 @@ def load_settings(filename):
                     result["rtc_battery"] = value
                 elif setting == "hi_power_always":
                     result["hi_power_always"] = value.strip().lower() in ("true", "1", "yes", "on")
+                elif setting == "gps":
+                    result["gps"] = value.strip().lower() in ("true", "1", "yes", "on")
                 elif setting == "cloud_upload":
                     result["cloud_upload"] = value.strip().lower() in ("true", "1", "yes", "on")
                 elif setting.startswith("cloud_"):
@@ -2237,8 +2240,13 @@ run_script("/home/pi/Desktop/Mothbox/Diagnostics.py", "Startup_Check", show_outp
 
 
 log_section("LAUNCH -- GPS")
-_gps_devs = gps_devices_attached()
-if _gps_devs == 0:
+# Off unless the settings say a GPS module is installed: on a box without one, gpsd
+# can still report a device (a serial port in its config), and GPS.py then waits its
+# full 10 s every boot for data that never comes.
+_gps_devs = gps_devices_attached() if settings.get("gps") else None
+if _gps_devs is None:
+    log_info("gps is False in the settings -- skipping GPS (set gps,True if a GPS module is installed).")
+elif _gps_devs == 0:
     log_info("gpsd has no device attached -- skipping the GPS read (saves ~10s).")
 elif _gps_devs < 0:
     log_info("gpsd not reachable -- skipping the GPS read.")
