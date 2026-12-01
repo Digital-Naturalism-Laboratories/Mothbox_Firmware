@@ -321,7 +321,7 @@ def build_exif_dict(*, metadata, requested_exposure_us, image_size, capture_time
         # dark and the flash lit it for `pulse_us` -- that pulse, not ExposureTime, is
         # what froze the insect. See pseudo_global.py.
         # ...or, for a normal photo taken while it is enabled, why not ("skipped").
-        keep = ("pulse_us", "pulse_measured_us", "exposure_us", "gain", "sync", "ambient", "skipped")
+        keep = ("pulse_us", "pulse_measured_us", "exposure_us", "gain", "sync", "ambient", "lights_off_s", "skipped")
         comment["capture"]["pseudo_global_shutter"] = {k: pseudo_global[k] for k in keep if k in pseudo_global}
     if device:
         # The whole device description from the settings editor: type, hardware version,

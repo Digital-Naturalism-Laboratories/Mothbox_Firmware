@@ -6,16 +6,16 @@ A pseudo-global shutter freezes the insect anyway:
 
 1. The attract lights (Mothbeams) switch off for about 1.4 s, just long enough for two frames, so the scene is dark.
 2. The exposure is a little longer than the readout, so for a short time every row is exposing at once.
-3. The flash fires for about 0.8 ms in the middle of that time.
+3. The flash fires for about 0.4 ms (`PGS_FlashUs`) in the middle of that time.
 
-Every row sees the same 0.8 ms of light, so the photo behaves like a 0.8 ms global-shutter exposure. The code is in `pseudo_global.py` and is used by `TakePhoto.py`.
+Every row sees the same 0.4 ms of light, so the photo behaves like a 0.4 ms global-shutter exposure. The code is in `pseudo_global.py` and is used by `TakePhoto.py`.
 
 ## Settings (camera_settings.csv, and the camera settings editor page)
 
 | Setting | Default | What it does |
 |---|---|---|
 | `PseudoGlobalShutter` | `1` | On or off. Turn it off where ambient light is too bright, such as street lights, dusk, or a bright moon on open ground. |
-| `PGS_FlashUs` | `800` | Flash pulse in µs (100–5000). The gain rises to keep the brightness. The pulse lengthens only if the gain runs out (16×). |
+| `PGS_FlashUs` | `400` | Flash pulse in µs (100–5000). The gain rises to keep the brightness. The pulse lengthens only if the gain runs out (16×). |
 | `PGS_WindowMs` | `60` | Extra exposure beyond the readout: how long every row is open together. Longer tolerates more timing error but lets in more ambient light. |
 | `PGS_AmbientLimit` | `0.25` | If the dark frame before the flash is brighter than this share of a normal photo, the box takes a normal photo instead. |
 | `PGS_Sync` | `sof` | How the flash is timed from the camera's frame timestamp: `sof` reads it as the start of readout (the Pi's frame-start time), `soe` as the start of exposure. Logged with every photo. |
@@ -51,6 +51,7 @@ Every row sees the same 0.8 ms of light, so the photo behaves like a 0.8 ms glob
 Pseudo-global photos record `capture.pseudo_global_shutter` in the EXIF UserComment:
 - `pulse_us`, and `pulse_measured_us` (the measured pulse length);
 - `exposure_us`, `gain` and `sync`;
+- `lights_off_s` (how long the Mothbeams were off);
 - `ambient` (the dark frame's brightness).
 
 The EXIF `ExposureTime` is the real sensor exposure, about 0.45 s. The flash pulse is what froze the insect.
@@ -76,7 +77,7 @@ Nothing here has run on hardware yet. The logic is tested against a simulated ro
    After a calibration the log shows `pseudo-global reference (calibration pass 2, not saved)` before the photo.
 2. **Sync.** Every photo logs `firing … assuming SensorTimestamp = start of readout (sof)`. If photos log `the flash missed the frame`, set `PGS_Sync` to `soe` and try again. If both miss, check that `SensorTimestamp` and `time.monotonic_ns()` share a clock.
 3. **Banding.** A bright band across part of the photo means the flash fired while only some rows were exposing. Raise `PGS_WindowMs`.
-4. **LED rise time.** The pulse is 0.8 ms. If the flash LEDs' driver ramps up slowly, photos come out dark until the correction catches up. Better: look at the flash with a photodiode and oscilloscope, or a phone in slow-motion video.
+4. **LED rise time.** The pulse is 0.4 ms (tested on a Pro, Nov 2026: sharp, the correction rose from ~1.5 to ~1.8, so the LEDs give a little less than proportional light at short pulses). If the flash LEDs' driver ramps up slowly, photos come out dark until the correction catches up. Better: look at the flash with a photodiode and oscilloscope, or a phone in slow-motion video.
 5. **Brightness.** Check that it settles within 2–3 photos: watch `correction` in `pgs_state.txt`.
 6. **Ambient fallback.** At dusk or under a light, photos should fall back to normal (`too much ambient light`).
 7. **Light sensor (if you turn it on).** Calibration logs `light sensor, attract lights off: … lux`. Check that it makes sense: near 0 at night. Then set `PGS_MaxLux` from what you see at the site.

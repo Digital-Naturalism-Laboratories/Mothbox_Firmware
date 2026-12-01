@@ -51,7 +51,7 @@ import time
 # camera_settings.csv rows (removed from the settings before they reach picamera2)
 SETTING_DEFAULTS = {
     "PseudoGlobalShutter": "1",   # 1 on (default), 0 off
-    "PGS_FlashUs": "800",         # flash pulse, microseconds
+    "PGS_FlashUs": "400",         # flash pulse, microseconds (tested sharp on a running fan)
     "PGS_WindowMs": "60",         # extra exposure beyond the readout = time all rows are open
     "PGS_AmbientLimit": "0.25",   # ambient brighter than this share of a flash photo -> normal photo
     "PGS_Sync": "sof",            # sof | soe: how SensorTimestamp is read (logged)
@@ -80,7 +80,7 @@ def read_config(settings):
         "use_light_sensor": str(raw["PGS_UseLightSensor"]).strip().lower() in ("1", "1.0", "true", "on", "yes"),
         "max_lux": max(0.0, _float(raw["PGS_MaxLux"], 5.0)),
         "enabled": str(raw["PseudoGlobalShutter"]).strip().lower() in ("1", "1.0", "true", "on", "yes"),
-        "flash_us": int(min(MAX_FLASH_US, max(MIN_FLASH_US, _float(raw["PGS_FlashUs"], 800)))),
+        "flash_us": int(min(MAX_FLASH_US, max(MIN_FLASH_US, _float(raw["PGS_FlashUs"], 400)))),
         "window_ms": max(10.0, _float(raw["PGS_WindowMs"], 60)),
         "ambient_limit": min(1.0, max(0.0, _float(raw["PGS_AmbientLimit"], 0.25))),
         "sync": sync if sync in SYNCS else "sof",

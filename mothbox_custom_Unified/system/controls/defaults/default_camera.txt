@@ -15,7 +15,7 @@ HDR,1,0 is off 3 is HDR with 3 photos -  1-2 is also off  3 and up is that many 
 HDR_width,7000, duration of exposure to shift on both sides doesnt do anything if HDR is not enabled
 onlyflash,0,switch to using only the flash for the attraction by setting to 1 (not currently implemented)
 PseudoGlobalShutter,1, 1 is on (default): the attract lights go off and the camera exposes in the dark while a short flash freezes the insects. Mothbox Pro only (the DIY's relay flash is too slow). 0 is off: normal photos with the lights on -- use 0 where there is too much ambient light
-PGS_FlashUs,800, flash pulse for pseudo-global photos in microseconds (100 to 5000). Shorter freezes faster insects; the gain goes up to keep the brightness
+PGS_FlashUs,400, flash pulse for pseudo-global photos in microseconds (100 to 5000). Shorter freezes faster insects; the gain goes up to keep the brightness
 PGS_WindowMs,60, how much longer than the sensor readout the exposure is in milliseconds: the time every row is open together; the flash fires in the middle of it
 PGS_AmbientLimit,0.25, if the dark frame before the flash is brighter than this share of a normal photo (0 to 1) the box takes a normal photo instead
 PGS_Sync,sof, how the flash is timed from the camera's frame timestamp: sof reads it as the start of readout (the Pi's frame-start time); soe as the start of exposure. Logged with every photo

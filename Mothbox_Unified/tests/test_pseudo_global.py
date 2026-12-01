@@ -191,8 +191,8 @@ s = {"PseudoGlobalShutter": "0", "PGS_FlashUs": "50", "ExposureTime": 499}
 cfg = pg.read_config(s)
 check("settings read and removed from the camera controls", (cfg["enabled"], cfg["flash_us"], "PGS_FlashUs" in s, "ExposureTime" in s),
       (False, pg.MIN_FLASH_US, False, True))
-check("defaults: on, 800 us, sof, light sensor off", (lambda c: (c["enabled"], c["flash_us"], c["sync"], c["use_light_sensor"], c["max_lux"]))(pg.read_config({})),
-      (True, 800, "sof", False, 5.0))
+check("defaults: on, 400 us, sof, light sensor off", (lambda c: (c["enabled"], c["flash_us"], c["sync"], c["use_light_sensor"], c["max_lux"]))(pg.read_config({})),
+      (True, 400, "sof", False, 5.0))
 check("an unknown sync falls back to sof", pg.read_config({"PGS_Sync": "auto"})["sync"], "sof")
 check("light sensor on with a limit", (lambda c: (c["use_light_sensor"], c["max_lux"]))(pg.read_config({"PGS_UseLightSensor": "1", "PGS_MaxLux": "2.5"})), (True, 2.5))
 

@@ -77,6 +77,23 @@ else
 fi
 echo "  INFO saved wifi networks are kept on purpose (shared field networks):"
 nmcli -t -f NAME,TYPE connection show 2>/dev/null | grep -i wireless | sed 's/^/         /'
+# Broken or stray files in system-connections ship to every box (Nov 2026: an empty
+# AccessPopup.nmconnection and an editor leftover were found on the 6.1.2 master).
+# Reported, never deleted -- check each one and remove it by hand.
+for f in /etc/NetworkManager/system-connections/*; do
+  [ -f "$f" ] || continue
+  case "$f" in
+    *.nmconnection) [ -s "$f" ] || warn "empty connection file (NetworkManager ignores it): sudo rm '$f'" ;;
+    *) warn "not a connection file (editor/temp leftover?): $f" ;;
+  esac
+done
+AP=$(nmcli -s -g 802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk \
+     connection show AccessPopup 2>/dev/null | tr '\n' ' ')
+if [ -n "$AP" ]; then
+  ok "hotspot profile AccessPopup: $AP(ssid, security, password)"
+else
+  warn "no working AccessPopup hotspot profile -- boxes away from known wifi will have no hotspot"
+fi
 
 hdr "Boot partition (5d)"
 EXPECTED="camera_settings.csv

@@ -1,24 +1,42 @@
 #!/usr/bin/python
 
 """
-Takephoto - Andy Quitmeyer - Public Domain
+TakePhoto - Andy Quitmeyer - Public Domain
 
-This script goes through the proper setup for using 64MP cameras on a pi4 or pi5
+Takes one full-resolution (64 MP) photo -- or an HDR set -- on a Mothbox Pro or DIY.
+cron starts it every minute; it only runs inside a capture window (session.py) and
+when photo_interval minutes have passed since the last photo.
 
-Its order of operations is like this
--Determine if pi4 or pi5 to set max resolution
--Read in camera settings
--Configure camera settings like HDR mode
--Calibrate camera's exposure and focus (if mandated)
--prepare the camera for capturing pixels
--Turning camera flash on
--Capturing the pixels
--Turning the camera flash off as quickly as possible after
--Saving the pixels to disk
+Order of operations
+-------------------
+1. Guards: inside a capture window? no other TakePhoto running? photo due? enough
+   free space?
+2. Setup: Pi 5 camera pipeline config (pisp_mothbox.yaml: Pi multi-frame HDR off,
+   saves ~129 MB), read camera_settings.csv, capture format (YUV420 on a low-RAM Pi,
+   else RGB888 -- capture_yuv.py), open the camera.
+3. Calibration, if AutoCalibrationPeriod has passed (about every 10 min): Mothbeams
+   + flash on, auto-exposure finds the gain for a ~0.5 ms exposure, autofocus scans,
+   flash off; results saved; the camera is closed and this script restarts itself.
+   (With PGS_UseLightSensor on, the light sensor is read first, Mothbeams briefly off.)
+4. The photo, one of two ways:
 
+   Pseudo-global shutter (Pro, PseudoGlobalShutter=1 -- see PSEUDO_GLOBAL_SHUTTER.md):
+     - right after a calibration: one normal frame, measured and thrown away -- the
+       brightness the flash photos aim for
+     - the camera switches to a long exposure (readout + 60 ms, ~0.44 s) with the
+       Mothbeams still on
+     - Mothbeams OFF just before a dark frame (measures ambient light), then the
+       next frame is exposed in the dark while the flash fires for PGS_FlashUs
+       (400 us) when every row is open; Mothbeams back ON (~1.4 s off in all)
+     - too much ambient light, a missed flash or a setup problem -> it takes a
+       normal photo instead and records why in the EXIF
+   Normal photo (DIY, PGS off, or the fallback):
+     - Mothbeams + flash on, the calibrated ~0.5 ms exposure, flash off
 
-TODO:
--Add safety function to detect if disk space left is less than 7GB and refuse to take more photos, and give a debug flash pattern (such as SOS with ring lights)
+5. Save: JPEG (or PNG/BMP) with EXIF -- camera settings, device type, GPS, diagnostics,
+   and how the photo was taken -- into photos/<name>_<date>/.
+
+Logs: run by hand with `sudo python3 -u TakePhoto.py` to see every step.
 """
 import os
 import sys
