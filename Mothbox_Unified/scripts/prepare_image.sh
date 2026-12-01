@@ -134,6 +134,22 @@ apt-get clean && ok "apt cache cleared"
 hdr "Default schedule (8)"
 grep -E "^(weekday|hour|minute|runtime|photo_interval)," "$FAT/mothbox_settings.csv" | cut -d, -f1,2 | sed 's/^/  /'
 
+hdr "Cloud upload"
+# A box used to test the cloud upload has a server login in its settings. Every box
+# flashed from this image would ship with it (plain text on the boot partition).
+CLOUD_ON=$(grep -E "^cloud_upload," "$FAT/mothbox_settings.csv" | cut -d, -f2 | tr -d ' \r')
+CLOUD_SECRETS=$(grep -E "^cloud_(url|user|password|api_key|api_secret)," "$FAT/mothbox_settings.csv" \
+                | awk -F, '{gsub(/[ \r]/, "", $2); if ($2 != "") print $1}')
+[ -f "$FAT/rclone.conf" ] && CLOUD_SECRETS="$CLOUD_SECRETS rclone.conf"
+if [ -n "$CLOUD_SECRETS" ]; then
+  warn "cloud login still in the settings (would ship to every box): $(echo $CLOUD_SECRETS)"
+  warn "  re-rsync mothbox_custom_Unified to restore the empty defaults"
+else
+  ok "no cloud login in the settings (cloud_upload = ${CLOUD_ON:-<missing>})"
+fi
+rm -f "$STATE/cloud_confirmed.txt" "$STATE/cloud_status.json" "$STATE/rclone.conf"
+ok "cloud upload ledger, status and the box's rclone.conf copy cleared"
+
 hdr "Clock coin cell"
 CELL=$(grep -E "^rtc_battery," "$FAT/mothbox_settings.csv" | cut -d, -f2 | tr -d ' \r')
 echo "  rtc_battery = ${CELL:-<missing>}  (every box flashed from this image starts with this)"

@@ -1695,7 +1695,8 @@ def log_section(title):
     width = 60
     print()
     print("=" * width)
-    print(f"  [ {title} ]")
+    # Seconds since the Pi booted, so one log shows where a slow startup spends its time.
+    print(f"  [ {title} ]  ({_uptime_s():.0f}s into boot, {datetime.datetime.now():%H:%M:%S})")
     print("=" * width)
 
 def log_ok(msg):

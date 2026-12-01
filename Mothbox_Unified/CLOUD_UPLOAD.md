@@ -107,5 +107,9 @@ Put it in the next golden image so new boxes have it.
   - the ledger of confirmed photos;
   - moving photos and freeing space.
 - **Tested:** the Scheduler dry run covers `hi_power_always` on a box with no HI switch: it never powers off, and only the Active switch ends it.
-- **Not yet tested:** the end-to-end upload through real rclone. It runs automatically in that test file when rclone is installed, uploading to a local folder.
-- **Not yet tested:** a real Hetzner box, and a real Pi.
+- **Tested on a real Pi and Hetzner, Nov 30 2026** (6.1.4, a Pro in HI POWER, SFTP to a sub-account on port 22):
+  - `--test` wrote the test file;
+  - a 10-minute window: photos stayed in `photos/` after the USB backup, the upload started when the window ended, all 7 were confirmed and moved to `photos_backedup/`;
+  - `status_<name>.json` and `logs_<name>/` appeared on the server;
+  - a photo less than 2 minutes old waits for the next upload.
+- **Hetzner SFTP checks sizes only.** rclone can't run a checksum on Hetzner over SFTP, on port 22 or 23 (tested both). It logs `ERROR : No common hash found` -- harmless -- and confirms each photo by name and size. Both ports work for uploading.
