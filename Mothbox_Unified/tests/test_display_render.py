@@ -47,6 +47,13 @@ check("21% battery is not low", black(status(battery_pct=21), 248, 2), False)
 check("an alert turns the footer into a black bar",
       black(status(alerts=["CAMERA DISCONNECTED"]), 248, 119), True)
 check("no alert: white footer", black(status(), 248, 119), False)
+check("network address replaces the GPS text in the footer",
+      status(net="FieldNet 192.168.1.5").tobytes() != status().tobytes(), True)
+check("a very long network name still renders at panel size",
+      r.render_status({"net": "N" * 80 + " 192.168.100.200:8080"}).size, (250, 122))
+check("an alert still wins the footer over the network address",
+      status(net="FieldNet 192.168.1.5", alerts=["CAMERA DISCONNECTED"]).tobytes()
+      == status(alerts=["CAMERA DISCONNECTED"]).tobytes(), True)
 
 # --- the widest real auto-names fit beside "100%" without an ellipsis ------
 # (found by measuring every combination wordlist.csv can generate)

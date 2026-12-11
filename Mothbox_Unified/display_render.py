@@ -469,9 +469,22 @@ def render_status(info):
     else:
         draw.line([(0, FOOT_Y - 1), (WIDTH, FOOT_Y - 1)], fill=BLACK)
         x = tag(draw, 0, FOOT_Y, mode)
-        gps = format_gps(get("lat"), get("lon"))
-        draw.text((x + 4, FOOT_Y + 1), f"GPS {gps}" if gps else "no GPS", font=lf, fill=BLACK)
         ver = f"{str(get('hw') or '').upper()} v{get('version', '?')}".strip()
+        # When the box is on a network (web config app, WEB_CONFIG.md) the footer tells the
+        # person where to point their phone -- "NetworkName 192.168.1.5" -- in place of the
+        # GPS text. Only ever the footer: there is no spare row anywhere else. A later
+        # render_network() screen with a QR code is the place for anything bigger.
+        net = str(get("net") or "").strip()
+        if net:
+            room = WIDTH - 1 - text_w(lf, ver) - (x + 4) - 6
+            # The address is what the person needs: when it is too long, shorten the NAME.
+            name_part, _, addr = net.rpartition(" ")
+            if name_part and text_w(lf, addr) < room:
+                net = fit(lf, name_part, room - text_w(lf, " " + addr)) + " " + addr
+            draw.text((x + 4, FOOT_Y + 1), fit(lf, net, room), font=lf, fill=BLACK)
+        else:
+            gps = format_gps(get("lat"), get("lon"))
+            draw.text((x + 4, FOOT_Y + 1), f"GPS {gps}" if gps else "no GPS", font=lf, fill=BLACK)
         draw.text((WIDTH - 1 - text_w(lf, ver), FOOT_Y + 1), ver, font=lf, fill=BLACK)
     return image
 

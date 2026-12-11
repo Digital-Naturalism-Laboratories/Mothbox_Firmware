@@ -72,6 +72,7 @@ from eeprom_safe import (
 from firstboot_guard import wait_for_firstboot_settle, filesystem_needs_expansion
 import schedule_core
 import clock_battery
+import net_info
 
 # Hardware abstraction (Mothbox Pro PCB vs DIY relay build) -- alongside too
 try:
@@ -1410,6 +1411,38 @@ def run_script(script_path, *args, show_output=True, timeout_s=180):
         print(f"[!] Error running {script_path}: {e.stderr.strip() if e.stderr else 'Unknown error'}")
 
 
+def start_web_config():
+    """
+    DEBUG / PARTY / HI POWER only (the modes with wifi): start the phone-config web app
+    (web_config.py, see WEB_CONFIG.md) as a detached background process. Never raises and
+    never waits: a web-server problem must not stop the box booting or the session starting.
+    """
+    try:
+        log_dir = "/home/pi/Desktop/Mothbox/logs"
+        os.makedirs(log_dir, exist_ok=True)
+        out = open(os.path.join(log_dir, "web_config_log.txt"), "a")
+        Popen(["python3", "/home/pi/Desktop/Mothbox/web_config.py"],
+              stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        log_ok("Web config app started (settings from a phone: see the address in the display footer).")
+    except Exception as e:
+        log_warn(f"Could not start the web config app ({e})")
+
+
+def wait_for_address(max_s=20, step_s=2):
+    """
+    Give the network up to max_s seconds to hand the box an address (and the web app to open
+    its port) so the boot display can show where to connect. Returns the footer text, or ''.
+    Only called in the wifi modes; the boot goes on regardless.
+    """
+    waited = 0
+    while True:
+        text = net_info.display_text()
+        if text or waited >= max_s:
+            return text
+        sleep(step_s)
+        waited += step_s
+
+
 def run_mode_script(script_path):
     """
     Run one of the per-mode scripts (DebugMode.py, Party.py, Attract_Off.py).
@@ -2264,6 +2297,18 @@ else:
 log_section("LAUNCH -- Display")
 log_info("Updating ePaper display (if available)...")
 GPIO.cleanup()
+if mode in ("DEBUG", "PARTY", "HI_POW"):
+    # Wifi modes: open the settings web app, and give the network a moment so the display
+    # can show the address. A box that gets its address later is picked up by the watcher.
+    start_web_config()
+    _addr = wait_for_address()
+    log_info(f"Network address for the display: {_addr!r}" if _addr else
+             "No network address yet -- the display will update when one appears.")
+    try:
+        Popen(["python3", "/home/pi/Desktop/Mothbox/net_info.py", "--watch"],
+              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception as e:
+        log_warn(f"Could not start the network watcher ({e})")
 run_helper("/home/pi/Desktop/Mothbox/UpdateDisplay.py", "Display error")
 
 

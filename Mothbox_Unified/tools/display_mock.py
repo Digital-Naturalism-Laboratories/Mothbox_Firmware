@@ -77,6 +77,10 @@ STATUS_SCENARIOS = [
     ("08b_clock_lost", dict(alerts=["CLOCK LOST - SET TIME", "NO CLOCK BATTERY"])),
     ("08c_clock_battery_low", dict(alerts=["CLOCK BATTERY LOW"])),
     ("08d_regular_cell", dict(alerts=["REGULAR CELL? NOT CHARGING"])),
+    ("09_net_wifi_client", dict(net="FieldNet 192.168.1.5")),
+    ("09b_net_hotspot", dict(net="Mothbox-lookXarda 10.42.0.1")),
+    ("09c_net_worst_case", dict(net="A Very Long Network Name Indeed 192.168.100.200:8080",
+                                hw="pro", version="6.12.14")),
 ]
 OTHER_SCREENS = [
     ("09_boot_logo", lambda r: r.render_logo("pro", "6.1.4")),

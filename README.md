@@ -68,6 +68,10 @@ What differs per board, all handled inside `mothbox_hw.py`:
 
 # Changelog
 
+## Unreleased -- settings from a phone (web config app)
+
+In Debug, Party and HI POWER the box now serves a small web app: join its network (known wifi first, hotspot as the fallback), open the address shown in the e-ink footer, and edit the Mothbox and camera settings in the browser. No SD card needed. Secrets in the settings file are hidden in the browser. Design, the network-priority decision and how to change it: `Mothbox_Unified/WEB_CONFIG.md`. New: `web_config.py`, `net_info.py`. Version number not bumped yet.
+
 ## 6.0.2 -- storage safety and bounded shutdown
 
 Both changes target the same field failure: Oct 2026, 3 of 6 deployed boxes ran one session, never woke again, and would not boot (solid green LED, no SD activity) -- a corrupted FAT boot partition.

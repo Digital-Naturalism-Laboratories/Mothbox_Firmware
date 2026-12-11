@@ -252,7 +252,7 @@
     <div class="toolbar">
       <button id="btn-save" class="primary" disabled>Save</button>
       <button id="btn-defaults">Stock settings</button>
-      <span class="status" id="status">Looking for camera_settings.csv&hellip;</span>
+      <a id="homelink" href="/" hidden style="margin-right:.8rem">&larr; Home</a><span class="status" id="status">Looking for camera_settings.csv&hellip;</span>
     </div>
   </div>
 </header>
@@ -978,6 +978,9 @@ async function startup() {
     : "This browser cannot write files directly: it will put the edited copy in your downloads for you to drop onto the card. Chrome or Edge save in place instead.";
 }
 
+/* Served by the Mothbox itself: offer the way back to its home page. */
+if (location.protocol.startsWith("http") && $("homelink")) $("homelink").hidden = false;
+
 $("btn-defaults").addEventListener("click", () => {
   if ($("form").hidden || confirm("Throw away the settings on screen and start from the stock ones?")) loadDefaults();
 });
@@ -999,7 +1002,9 @@ $("btn-save").addEventListener("click", async () => {
   if (location.protocol.startsWith("http")) {
     try {
       const r = await fetch(FILE_NAME, { method: "PUT", body: text });
-      if (r.ok) { setStatus("Saved into " + FILE_NAME + ".", true); return; }
+      if (r.ok) { setStatus("Saved into " + FILE_NAME + ". The camera reads it again for the next photo.", true); return; }
+      /* The Mothbox refused the file and says why: show that, do not hide it behind a download. */
+      if (r.status === 400 || r.status === 413) { setStatus("The Mothbox did not save it: " + (await r.text()), false); return; }
     } catch (e) { /* fall through */ }
   }
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
