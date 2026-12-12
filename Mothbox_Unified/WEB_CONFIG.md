@@ -14,6 +14,19 @@ a browser, without taking the SD card out.
    and **Camera settings** editors. Save writes straight to the box.
 4. Camera settings are read again for the next photo. Mothbox settings are read
    when the box next starts up.
+5. Optional: open **Web app PIN** on the home page to protect it (see below).
+
+**On the hotspot** (what the image ships with): the network is called
+**`mothboxwifi`**, it is **open (no password)**, and the box is at
+**`http://192.168.50.5/`**. (`AccessPopup` is only the internal profile name.)
+
+**No hotspot while a saved network is in range.** The box joins any saved wifi it
+can see (the image ships several), and only raises the hotspot when it finds none.
+If you do not see `mothboxwifi`, look at the e-ink footer: it shows the network the
+box is on and its address. To test the hotspot, go out of range of saved networks,
+or on the box run `sudo accesspopup -a` (force the hotspot; `sudo accesspopup`
+returns to normal). The hotspot appears at the next 2-minute check, so allow up to 2
+minutes after boot. In **Active** mode the radio is off, so there is none.
 
 ## Which network? (decision, Dec 2026)
 
@@ -56,11 +69,26 @@ reports. To change the priority you only change the NetworkManager side:
 
 ## Other decisions
 
-- **No web login.** Access is controlled by the hotspot / network password.
-  Because the settings file holds plaintext secrets (`wifipass`, `cloud_password`,
-  `cloud_api_key`, `cloud_api_secret`), the server **hides them**: GET shows
+- **Access: an optional PIN, off by default.** The hotspot is an *open* network (the
+  `accesspopup` script strips its password) and the box also joins shared wifi, so
+  without a PIN anyone who can reach the box can change its settings. Open
+  **Web app PIN** on the home page to set one (4-8 digits, so a phone's number pad
+  works); change it or turn it off (leave the new PIN blank) on the same page.
+  - With a PIN set, every page asks for it first. A sign-in lasts 12 hours, is held in
+    the server's memory (a restart signs everyone out), and uses an HttpOnly,
+    SameSite=Strict cookie. **5 wrong PINs lock all sign-ins for a minute.**
+  - Changing the PIN asks for the current one and signs every other phone out.
+  - It is stored as the `web_pin` row of `mothbox_settings.csv` (plain text, like the
+    other secrets). **Forgotten PIN: put the SD card in a computer and clear that
+    value.** It takes effect immediately, no restart.
+  - The settings editor never shows or changes it: saving a settings file always keeps
+    the stored PIN (even from "Stock settings").
+  - Not protected: the connection itself is plain http. Anyone who can sniff the
+    network traffic could read a PIN or settings as they are sent. The PIN stops
+    casual access, not a determined attacker on the same network.
+- **Secrets are hidden.** The settings file holds plaintext secrets (`wifipass`,
+  `cloud_password`, `cloud_api_key`, `cloud_api_secret`, `web_pin`), so GET shows
   `********`, and saving a file that still has `********` keeps the stored value.
-  Anyone on the network can still *change* settings. A PIN could be added later.
 - **Started by `Scheduler.py`**, detached, in Debug, Party and HI POWER only. No
   systemd unit and no image change. It ends when the box powers off or reboots.
 - **Python standard library only** (`web_config.py`): the box is offline in the
@@ -102,7 +130,29 @@ the two updates. The replace is atomic, so the file is never half-written.
 Logs: `/home/pi/Desktop/Mothbox/logs/web_config_log.txt`. By hand on a dev machine:
 `python3 web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate`.
 
+## Known behaviour to watch on real phones
+
+- **A phone can be dropped briefly on the hotspot.** While the hotspot is up and the box
+  has saved networks, AccessPopup scans for them every 2 minutes (`iw ... scan ap-force`),
+  which can interrupt connected clients. The editors now say so ("Lost the connection --
+  nothing was saved") and keep your changes on the page instead of downloading a file.
+- **The hotspot has no internet.** Phones may ask to switch networks or drop the
+  connection; keep it. Captive-portal pop-ups are not handled.
+- If a known network comes into range the box leaves the hotspot for it (and the address changes).
+  The display footer updates.
+
+## Testing on phones (checklist)
+
+1. Out of range of saved wifi (or `sudo accesspopup -a`), Debug mode: `mothboxwifi` appears.
+2. Join it, open `http://192.168.50.5/` (the footer shows the address too).
+3. Open both editors, change a value, Save: the status line says it saved. Reload to confirm.
+4. Set a PIN on the **Web app PIN** page. Open the home page from a second phone: it asks for the PIN.
+5. Try a wrong PIN five times: sign-ins pause for a minute.
+6. Turn wifi off and on on the phone mid-edit, Save: expect the "lost the connection" message.
+7. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
+
 ## Later
 
-Box status screen, photo browser, QR code on the e-ink display, optional PIN,
-optional `wifi_priority` setting.
+Box status screen, photo browser, QR code on the e-ink display (the open hotspot name
+and address are fixed, so a QR code can carry both), optional `wifi_priority` setting,
+a password on the hotspot itself (the `accesspopup` script removes it by design).

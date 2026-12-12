@@ -104,6 +104,136 @@ check("Excel-style file accepted", req("PUT", "/camera_settings.csv", excel)[0],
 check("saved with plain newlines, no BOM", ("\r" in on_disk("camera_settings.csv"), on_disk("camera_settings.csv").startswith("﻿")), (False, False))
 check("VerticalFlip auto accepted", "VerticalFlip,auto" in on_disk("camera_settings.csv"), True)
 
+# =====================================================================
+# PIN: optional, off by default, set and changed from the web app
+# =====================================================================
+import http.client, urllib.parse, re
+
+def raw(method, path, body=None, cookie=None, form=None):
+    """Like req(), but no redirects followed, cookies by hand, headers returned."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    h = {}
+    if cookie: h["Cookie"] = cookie
+    if form is not None:
+        body = urllib.parse.urlencode(form).encode()
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    data = r.read().decode("utf-8")
+    hdrs = {k.lower(): v for k, v in r.getheaders()}
+    c.close()
+    return r.status, data, hdrs
+
+def cookie_of(hdrs):
+    m = re.match(r"(mb_session=[^;]*)", hdrs.get("set-cookie", ""))
+    return m.group(1) if m else None
+
+check("PIN is off by default: pages open", raw("GET", "/mothbox_settings_editor.html")[0], 200)
+check("PIN off: /login just goes home", raw("GET", "/login")[0:1] + (raw("GET", "/login")[2].get("location"),), (303, "/"))
+check("PIN off: PIN page offers to set one", "Set a PIN" in raw("GET", "/pin")[1] or "No PIN is set" in raw("GET", "/pin")[1], True)
+
+# --- setting a PIN (nobody is signed in, none is needed yet)
+code, body, h = raw("POST", "/pin", form={"new": "12", "again": "12"})
+check("a 2-digit PIN is refused", code, 400)
+code, body, h = raw("POST", "/pin", form={"new": "1234", "again": "9999"})
+check("mismatched PINs refused", code, 400)
+code, body, h = raw("POST", "/pin", form={"new": "12ab", "again": "12ab"})
+check("non-digit PIN refused", code, 400)
+code, body, h = raw("POST", "/pin", form={"new": "", "again": ""})
+check("blank new PIN refused when none is set", code, 400)
+check("nothing was written by the refusals", "web_pin,1" in on_disk("mothbox_settings.csv"), False)
+code, body, h = raw("POST", "/pin", form={"new": "4821", "again": "4821"})
+check("setting a PIN works", code, 200)
+mine = cookie_of(h)
+check("and signs the setter in", mine is not None, True)
+check("PIN stored in the settings file", "web_pin,4821," in on_disk("mothbox_settings.csv"), True)
+check("the stored row keeps its explanation", "Blank = no PIN" in on_disk("mothbox_settings.csv"), True)
+check("still no .tmp litter", [n for n in os.listdir(cust) if n.endswith(".tmp")], [])
+
+# --- with a PIN, everything asks first
+code, body, h = raw("GET", "/")
+check("home redirects to sign in", (code, h.get("location")), (303, "/login?next=/"))
+code, body, h = raw("GET", "/camera_settings_editor.html")
+check("editor page redirects to sign in, remembering where", (code, h.get("location")), (303, "/login?next=/camera_settings_editor.html"))
+check("CSV GET is 401", raw("GET", "/mothbox_settings.csv")[0], 401)
+check("CSV PUT is 401", raw("PUT", "/camera_settings.csv", body=good_cam.encode())[0], 401)
+check("PIN POST needs sign in", raw("POST", "/pin", form={"current": "4821", "new": "", "again": ""})[0], 303)
+check("login page shows", raw("GET", "/login?next=/pin")[0], 200)
+check("a forged cookie does nothing", raw("GET", "/mothbox_settings.csv", cookie="mb_session=abc")[0], 401)
+
+# --- signing in
+code, body, h = raw("POST", "/login", form={"pin": "0000", "next": "/"})
+check("wrong PIN", (code, cookie_of(h)), (401, None))
+code, body, h = raw("POST", "/login", form={"pin": "4821", "next": "/camera_settings_editor.html"})
+phone = cookie_of(h)
+check("right PIN signs in and goes to the page asked for", (code, h.get("location"), phone is not None), (303, "/camera_settings_editor.html", True))
+check("cookie is HttpOnly + SameSite", ("HttpOnly" in h["set-cookie"], "SameSite=Strict" in h["set-cookie"]), (True, True))
+code, body, h = raw("POST", "/login", form={"pin": "4821", "next": "http://evil.example/"})
+check("login never redirects off the box", h.get("location"), "/")
+check("signed in: editor page", raw("GET", "/camera_settings_editor.html", cookie=phone)[0], 200)
+check("signed in: CSV read", raw("GET", "/camera_settings.csv", cookie=phone)[0], 200)
+check("signed in: CSV save", raw("PUT", "/camera_settings.csv", body=good_cam.encode(), cookie=phone)[0], 200)
+check("PIN is masked in the settings GET", "4821" in raw("GET", "/mothbox_settings.csv", cookie=phone)[1], False)
+
+# --- the settings editor can never change the PIN
+cur = raw("GET", "/mothbox_settings.csv", cookie=phone)[1]
+check("saving the masked file keeps the PIN", raw("PUT", "/mothbox_settings.csv", body=cur.encode(), cookie=phone)[0], 200)
+check("  ...still 4821", "web_pin,4821," in on_disk("mothbox_settings.csv"), True)
+tampered = cur.replace("web_pin,********", "web_pin,1111")
+raw("PUT", "/mothbox_settings.csv", body=tampered.encode(), cookie=phone)
+check("an editor-sent PIN value is ignored", "web_pin,4821," in on_disk("mothbox_settings.csv"), True)
+without = "\n".join(l for l in cur.split("\n") if not l.startswith("web_pin,"))
+raw("PUT", "/mothbox_settings.csv", body=without.encode(), cookie=phone)
+check("a file without the web_pin row (Stock settings) keeps the PIN", "web_pin,4821," in on_disk("mothbox_settings.csv"), True)
+check("exactly one web_pin row", on_disk("mothbox_settings.csv").count("\nweb_pin,"), 1)
+
+# --- changing the PIN
+code, body, h = raw("POST", "/pin", cookie=phone, form={"current": "0000", "new": "5555", "again": "5555"})
+check("changing needs the CURRENT PIN", (code, "web_pin,4821," in on_disk("mothbox_settings.csv")), (400, True))
+other = cookie_of(raw("POST", "/login", form={"pin": "4821", "next": "/"})[2])
+code, body, h = raw("POST", "/pin", cookie=phone, form={"current": "4821", "new": "5555", "again": "5555"})
+fresh = cookie_of(h)
+check("change succeeds", (code, "web_pin,5555," in on_disk("mothbox_settings.csv")), (200, True))
+check("the changer stays signed in", raw("GET", "/camera_settings.csv", cookie=fresh)[0], 200)
+check("other signed-in phones are signed out", raw("GET", "/camera_settings.csv", cookie=other)[0], 401)
+check("the old session is dead", raw("GET", "/camera_settings.csv", cookie=phone)[0], 401)
+
+# --- brute force: wrong tries lock everyone out for a minute
+t = [1000.0]
+srv_auth = wc.Auth(wc.Store(cust, state), clock=lambda: t[0])
+res = [srv_auth.check_pin("0000") for _ in range(wc.MAX_FAILS)]
+check("wrong tries are counted", res, ["wrong"] * wc.MAX_FAILS)
+check("then locked, even for the right PIN", srv_auth.check_pin("5555"), "locked")
+t[0] += wc.FAIL_WINDOW_S + 1
+check("lock lifts after the window", srv_auth.check_pin("5555"), "ok")
+for _ in range(wc.MAX_FAILS):
+    raw("POST", "/login", form={"pin": "0000", "next": "/"})
+check("over HTTP: locked login says 429", raw("POST", "/login", form={"pin": "5555", "next": "/"})[0], 429)
+
+# --- sign out, and turning the PIN off
+# The lockout above is still counting on this server, so carry on with a fresh server (and a fresh Auth).
+server.shutdown()
+server = wc.make_server(wc.Store(cust, state), 0, host="127.0.0.1")
+port = server.server_address[1]
+threading.Thread(target=server.serve_forever, daemon=True).start()
+code, body, h = raw("POST", "/login", form={"pin": "5555", "next": "/"})
+mine = cookie_of(h)
+code, body, h = raw("POST", "/logout", cookie=mine, form={})
+check("sign out kills the session", (code, raw("GET", "/camera_settings.csv", cookie=mine)[0]), (303, 401))
+mine = cookie_of(raw("POST", "/login", form={"pin": "5555", "next": "/"})[2])
+code, body, h = raw("POST", "/pin", cookie=mine, form={"current": "5555", "new": "", "again": ""})
+check("blank new PIN turns it off", (code, "web_pin,," in on_disk("mothbox_settings.csv")), (200, True))
+check("off again: pages open without sign-in", raw("GET", "/mothbox_settings_editor.html")[0], 200)
+
+# --- forgotten PIN: editing the file on the SD card is the reset
+raw("POST", "/pin", form={"new": "7777", "again": "7777"})
+check("PIN on again", raw("GET", "/mothbox_settings.csv")[0], 401)
+with open(os.path.join(cust, "mothbox_settings.csv"), encoding="utf-8") as f:
+    txt = f.read()
+with open(os.path.join(cust, "mothbox_settings.csv"), "w", encoding="utf-8", newline="") as f:
+    f.write(txt.replace("web_pin,7777,", "web_pin,,"))
+check("clearing web_pin on the card removes the PIN, no restart needed", raw("GET", "/mothbox_settings.csv")[0], 200)
+
 # --- no litter on the boot partition
 check("no stray .tmp files", [n for n in os.listdir(cust) if n.endswith(".tmp")], [])
 

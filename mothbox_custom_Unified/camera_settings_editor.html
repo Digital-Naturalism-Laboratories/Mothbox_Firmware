@@ -971,6 +971,7 @@ async function startup() {
   try {
     const r = await fetch(FILE_NAME, { cache: "no-store" });
     if (r.ok) { loadText(await r.text(), FILE_NAME); return; }
+    if (r.status === 401) { setStatus("This Mothbox needs its PIN. Open the Mothbox home page, sign in, then open this page again.", false); return; }
   } catch (e) { /* opened straight off the disk */ }
   setStatus("Drag " + FILE_NAME + " onto this page to edit it.");
   $("dropwhy").textContent = canHandle
@@ -1005,7 +1006,13 @@ $("btn-save").addEventListener("click", async () => {
       if (r.ok) { setStatus("Saved into " + FILE_NAME + ". The camera reads it again for the next photo.", true); return; }
       /* The Mothbox refused the file and says why: show that, do not hide it behind a download. */
       if (r.status === 400 || r.status === 413) { setStatus("The Mothbox did not save it: " + (await r.text()), false); return; }
-    } catch (e) { /* fall through */ }
+      if (r.status === 401) { setStatus("Not signed in (or the Mothbox restarted). Open the Mothbox home page, sign in with the PIN, then try again. Nothing was saved.", false); return; }
+    } catch (e) {
+      /* The box answered nothing: over http that means the connection dropped (a phone on the
+         Mothbox's hotspot can lose it briefly). Never turn that into a quiet download. */
+      setStatus("Lost the connection to the Mothbox -- nothing was saved. Reconnect, then press Save again. Your changes are still on this page.", false);
+      return;
+    }
   }
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");

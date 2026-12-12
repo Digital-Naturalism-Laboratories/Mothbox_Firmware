@@ -653,6 +653,9 @@ def load_settings(filename):
                     result["gps"] = value.strip().lower() in ("true", "1", "yes", "on")
                 elif setting == "cloud_upload":
                     result["cloud_upload"] = value.strip().lower() in ("true", "1", "yes", "on")
+                elif setting == "web_pin":
+                    # The phone-config web app's optional PIN: read only by web_config.py.
+                    pass
                 elif setting.startswith("cloud_"):
                     # The connection and timing: read directly by Cloud_Backup.py.
                     pass

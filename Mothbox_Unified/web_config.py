@@ -24,24 +24,39 @@ presses Save, validates first, writes <file>.tmp, fsyncs, os.replace()s it, and
 syncs -- the same sequence Scheduler.update_csv_setting uses. Never on a timer,
 never on GET.
 
-SECRETS. wifipass, cloud_password, cloud_api_key and cloud_api_secret are
-plaintext in the CSV. Anyone who can reach the server could read them, so GET
+SECRETS. wifipass, cloud_password, cloud_api_key, cloud_api_secret and web_pin
+are plaintext in the CSV. Anyone who can reach the server could read them, so GET
 shows a placeholder instead; a PUT that still carries the placeholder keeps the
-stored value. (There is no web login; access control is the hotspot password.)
+stored value.
+
+PIN (optional, OFF by default). The box's hotspot is an OPEN network and the box
+also joins shared wifi, so anyone nearby may be able to reach this server. A PIN
+of 4-8 digits, set on the /pin page, makes every page ask for it first (a session
+cookie then lasts 12 hours; 5 wrong tries lock logins for a minute). It is stored
+as the web_pin row of mothbox_settings.csv, so a forgotten PIN is reset the usual
+Mothbox way: put the SD card in a computer and clear that value. The settings
+editor can never change it: a saved settings file always keeps the stored web_pin.
 
 Run by hand for testing:
     python3 web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate
 """
 import argparse
+import contextlib
 import csv
 import fcntl
+import hmac
 import html
 import io
 import os
+import re
+import secrets
 import shutil
 import sys
 import threading
+import time
+from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -57,7 +72,16 @@ except Exception:                              # running on a dev machine
 PORT_FILE = "/run/mothbox_web_port"           # net_info.web_port() reads it (the e-ink footer)
 MAX_BODY = 256 * 1024                          # the real files are ~10-20 KB
 PLACEHOLDER = "********"                       # shown instead of a stored secret
-SECRET_KEYS = {"wifipass", "wifipassword", "cloud_password", "cloud_api_key", "cloud_api_secret"}
+SECRET_KEYS = {"wifipass", "wifipassword", "cloud_password", "cloud_api_key", "cloud_api_secret", "web_pin"}
+
+PIN_KEY = "web_pin"
+PIN_RE = re.compile(r"^[0-9]{4,8}$")           # a number pad is what a phone offers
+PIN_DETAILS = (" web app PIN (4-8 digits) for the settings pages you open from a phone. Blank = no PIN (default). "
+               "Change it in the web app. A forgotten PIN: clear this value on the SD card. Stored as plain text")
+COOKIE = "mb_session"
+SESSION_S = 12 * 3600                          # a signed-in phone stays signed in this long
+MAX_FAILS, FAIL_WINDOW_S = 5, 60               # wrong PINs allowed per window, over ALL clients
+MAX_FORM = 4096
 
 PAGES = {                                      # URL path -> (file name, content type)
     "/camera_settings_editor.html":  ("camera_settings_editor.html",  "text/html; charset=utf-8"),
@@ -207,15 +231,70 @@ class Store:
         else:
             validate_settings(rows, self.path("timezone_list.txt"))
 
+        with self._locked():
+            target = self.path(name)
+            if name == "mothbox_settings.csv":
+                unmask_secrets(rows, _stored_secrets(target))
+                self._keep_stored_pin(rows, target)
+            self._commit(name, rows)
+
+    @contextlib.contextmanager
+    def _locked(self):
+        """One writer at a time: threads of this server, and any other process using the lock file."""
         with _write_lock:
             os.makedirs(self.state, exist_ok=True)
             with open(os.path.join(self.state, "web_config.lock"), "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                target = self.path(name)
-                if name == "mothbox_settings.csv":
-                    unmask_secrets(rows, _stored_secrets(target))
-                self._backup(target, name)
-                self._atomic_write(target, dump_rows(rows))
+                yield
+
+    def _commit(self, name, rows):
+        target = self.path(name)
+        self._backup(target, name)
+        self._atomic_write(target, dump_rows(rows))
+
+    # -- the PIN lives in the settings file, but only the PIN page changes it
+    def _stored_rows(self):
+        with open(self.path("mothbox_settings.csv"), "rb") as f:
+            return parse_rows(decode(f.read()))
+
+    def read_pin(self):
+        """The PIN, or '' when there is none. Raises OSError if the file cannot be read
+        (the caller then fails closed instead of treating an unreadable file as 'no PIN')."""
+        pin = ""
+        for r in self._stored_rows()[1:]:
+            if len(r) >= 2 and r[0].strip() == PIN_KEY:
+                pin = r[1].strip()
+        return pin
+
+    def _keep_stored_pin(self, rows, target):
+        """A saved settings file never changes the PIN: drop whatever the editor sent for
+        web_pin and put the stored row back (in the same place if it was there)."""
+        try:
+            with open(target, "rb") as f:
+                stored = [r for r in parse_rows(decode(f.read()))[1:]
+                          if len(r) >= 2 and r[0].strip() == PIN_KEY]
+        except OSError:
+            stored = []
+        keep = stored[-1] if stored else None
+        idx = [i for i, r in enumerate(rows) if i and r and r[0].strip() == PIN_KEY]
+        at = idx[0] if idx else None
+        for i in reversed(idx):
+            del rows[i]
+        if keep is not None:
+            row = list(keep)
+            rows.insert(at if at is not None else len(rows), row)
+
+    def set_pin(self, new_pin):
+        """Write the web_pin row ('' turns the PIN off). Same safe write as any save."""
+        with self._locked():
+            rows = self._stored_rows()
+            hit = [r for r in rows[1:] if len(r) >= 2 and r[0].strip() == PIN_KEY]
+            if hit:
+                for r in hit:
+                    r[1] = new_pin
+            else:
+                rows.append([PIN_KEY, new_pin, PIN_DETAILS])
+            self._commit("mothbox_settings.csv", rows)
 
     def _backup(self, target, name):
         """One-deep copy of the file being replaced, on ext4, so a bad save can be undone by hand."""
@@ -245,68 +324,217 @@ class Store:
         os.sync()
 
 
-# ----------------------------------------------------------------- home page
+# ----------------------------------------------------------------------- pages
 
-HOME = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mothbox</title>
-<style>
- body{{font-family:system-ui,sans-serif;margin:0;padding:1.2rem;background:#f4f1ea;color:#222;max-width:34rem;margin:auto}}
- h1{{margin:.2rem 0 1rem}}
- a.card{{display:block;padding:1.1rem;margin:.8rem 0;border-radius:.7rem;background:#fff;color:#222;
-        text-decoration:none;box-shadow:0 1px 3px #0003;font-size:1.15rem}}
- a.card small{{display:block;color:#666;font-size:.85rem;margin-top:.25rem}}
- .soon{{color:#888;font-size:.9rem;margin-top:1.4rem}}
- .net{{color:#555;font-size:.85rem;margin-top:1.6rem}}
-</style></head><body>
-<h1>Mothbox {name}</h1>
-<a class="card" href="/mothbox_settings_editor.html">Mothbox settings
-  <small>Name, schedule, time zone, power, wifi, cloud upload</small></a>
-<a class="card" href="/camera_settings_editor.html">Camera settings
-  <small>Focus, exposure, calibration, image format</small></a>
-<p class="soon">Coming later: box status, photo browser.</p>
-<p class="net">{net}</p>
-</body></html>
+STYLE = """
+ body{font-family:system-ui,sans-serif;margin:0;padding:1.2rem;background:#f4f1ea;color:#222;max-width:34rem;margin:auto}
+ h1{margin:.2rem 0 1rem}
+ a.card,button.card{display:block;width:100%;box-sizing:border-box;padding:1.1rem;margin:.8rem 0;border:0;border-radius:.7rem;
+        background:#fff;color:#222;text-decoration:none;box-shadow:0 1px 3px #0003;font:inherit;font-size:1.15rem;text-align:left}
+ a.card small{display:block;color:#666;font-size:.85rem;margin-top:.25rem}
+ label{display:block;margin:.9rem 0 .25rem}
+ input{width:100%;box-sizing:border-box;padding:.8rem;font-size:1.2rem;border:1px solid #999;border-radius:.5rem}
+ button.go{margin-top:1rem;padding:.9rem 1.4rem;font-size:1.1rem;border:0;border-radius:.5rem;background:#2a6;color:#fff}
+ .msg{padding:.7rem;border-radius:.5rem;margin:.8rem 0}.bad{background:#fdd}.good{background:#dfd}
+ .soon,.net,.hint{color:#666;font-size:.9rem}.net{margin-top:1.6rem}
 """
 
 
-def home_page(name=""):
+def page(title, body):
+    return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{html.escape(title)}</title><style>{STYLE}</style></head><body>{body}</body></html>'
+            ).encode("utf-8")
+
+
+def home_page(name="", pin_on=False):
     net = ""
     try:
         import net_info
         links = net_info.get_links()
-        net = "Reachable at: " + ", ".join(
-            f"http://{l['ip']}/ ({html.escape(l['name'] or l['kind'])})" for l in links)
+        if links:
+            net = "Reachable at: " + ", ".join(
+                f"http://{l['ip']}/ ({html.escape(l['name'] or l['kind'])})" for l in links)
     except Exception:
         pass
-    return HOME.format(name=html.escape(name), net=net or "").encode("utf-8")
+    pin_line = ("PIN is <b>on</b>" if pin_on else "PIN is <b>off</b> &mdash; anyone on this network can change settings")
+    signout = ('<form method="post" action="/logout"><button class="card">Sign out</button></form>' if pin_on else "")
+    return page("Mothbox", f"""
+<h1>Mothbox {html.escape(name)}</h1>
+<a class="card" href="/mothbox_settings_editor.html">Mothbox settings
+  <small>Name, schedule, time zone, power, wifi, cloud upload</small></a>
+<a class="card" href="/camera_settings_editor.html">Camera settings
+  <small>Focus, exposure, calibration, image format</small></a>
+<a class="card" href="/pin">Web app PIN<small>{pin_line}</small></a>
+{signout}
+<p class="soon">Coming later: box status, photo browser.</p>
+<p class="net">{net}</p>""")
+
+
+def login_page(next_path="/", message="", bad=True):
+    msg = f'<p class="msg {"bad" if bad else "good"}">{html.escape(message)}</p>' if message else ""
+    return page("Mothbox sign in", f"""
+<h1>Mothbox</h1>{msg}
+<form method="post" action="/login">
+ <input type="hidden" name="next" value="{html.escape(next_path)}">
+ <label for="pin">PIN</label>
+ <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" autofocus>
+ <button class="go">Sign in</button>
+</form>
+<p class="hint">Forgot it? Put the SD card in a computer and clear <b>web_pin</b> in mothbox_settings.csv.</p>""")
+
+
+def pin_page(pin_on, message="", bad=True):
+    msg = f'<p class="msg {"bad" if bad else "good"}">{html.escape(message)}</p>' if message else ""
+    cur = ('<label for="cur">Current PIN</label><input id="cur" name="current" type="password" '
+           'inputmode="numeric" autocomplete="off">' if pin_on else "")
+    lead = ("A PIN is set. Change it here, or leave the new PIN blank to turn the PIN off." if pin_on else
+            "No PIN is set: anyone who can reach this box's wifi can change its settings. "
+            "Set a PIN of 4 to 8 digits to protect it.")
+    return page("Mothbox PIN", f"""
+<h1>Web app PIN</h1>{msg}
+<p>{lead}</p>
+<form method="post" action="/pin">
+ {cur}
+ <label for="new">New PIN (4-8 digits{", blank = no PIN" if pin_on else ""})</label>
+ <input id="new" name="new" type="password" inputmode="numeric" autocomplete="off">
+ <label for="again">New PIN again</label>
+ <input id="again" name="again" type="password" inputmode="numeric" autocomplete="off">
+ <button class="go">Save PIN</button>
+</form>
+<p><a href="/">&larr; Home</a></p>""")
+
+
+# ------------------------------------------------------------------- sign-in
+
+class Auth:
+    """Optional PIN, sessions held in memory (a restart signs everyone out), global brute-force limit."""
+
+    def __init__(self, store, clock=time.monotonic):
+        self.store, self.clock = store, clock
+        self.sessions = {}                     # token -> expiry
+        self.fails = []                        # times of recent wrong PINs
+        self.lock = threading.Lock()
+
+    def pin(self):
+        return self.store.read_pin()
+
+    def authed(self, cookie_header):
+        if not self.pin():
+            return True
+        try:
+            token = cookies.SimpleCookie(cookie_header or "")[COOKIE].value
+        except (KeyError, cookies.CookieError):
+            return False
+        with self.lock:
+            exp = self.sessions.get(token)
+            return bool(exp and exp > self.clock())
+
+    def check_pin(self, candidate):
+        """-> 'ok' | 'wrong' | 'locked'. Wrong tries count against everyone, so guessing
+        from many phones does not help."""
+        now = self.clock()
+        with self.lock:
+            self.fails = [t for t in self.fails if now - t < FAIL_WINDOW_S]
+            if len(self.fails) >= MAX_FAILS:
+                return "locked"
+            good = hmac.compare_digest(candidate.encode("utf-8"), self.pin().encode("utf-8"))
+            if not good:
+                self.fails.append(now)
+            return "ok" if good else "wrong"
+
+    def new_session(self):
+        token = secrets.token_urlsafe(24)
+        with self.lock:
+            now = self.clock()
+            self.sessions = {t: e for t, e in self.sessions.items() if e > now}
+            self.sessions[token] = now + SESSION_S
+        return token
+
+    def end_sessions(self, token=None):
+        with self.lock:
+            if token:
+                self.sessions.pop(token, None)
+            else:
+                self.sessions.clear()
+
+    def token_from(self, cookie_header):
+        try:
+            return cookies.SimpleCookie(cookie_header or "")[COOKIE].value
+        except (KeyError, cookies.CookieError):
+            return None
+
+
+def session_cookie(token):
+    if token is None:
+        return f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+    return f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_S}"
+
+
+def safe_next(path):
+    """Only ever send people back to one of our own pages."""
+    return path if path in PAGES or path in ("/", "/pin") else "/"
 
 
 # --------------------------------------------------------------------- server
 
-def make_handler(store):
+def make_handler(store, auth):
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
 
         def log_message(self, fmt, *args):
             print(f"[web_config] {self.address_string()} {fmt % args}", flush=True)
 
-        def _send(self, code, body=b"", ctype="text/plain; charset=utf-8"):
+        def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=()):
             if isinstance(body, str):
                 body = body.encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")     # an editor must never see a stale CSV
+            for k, v in headers:
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
+        def _html(self, code, body, headers=()):
+            self._send(code, body, "text/html; charset=utf-8", headers)
+
+        def _redirect(self, where, headers=()):
+            self._send(303, b"", headers=(("Location", where), *headers))
+
+        def _authed(self):
+            return auth.authed(self.headers.get("Cookie"))
+
+        def _form(self):
+            length = self.headers.get("Content-Length", "")
+            if not length.isdigit() or int(length) > MAX_FORM:
+                return None
+            raw = self.rfile.read(int(length)).decode("utf-8", "replace")
+            return {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+
+        # ---- GET
         def do_GET(self):
-            path = self.path.split("?", 1)[0]
+            path = unquote(self.path.split("?", 1)[0])
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
             try:
+                pin_on = bool(auth.pin())
+            except OSError as e:
+                return self._send(500, f"Cannot read the settings file: {e}")
+            try:
+                if path == "/login":
+                    if not pin_on or self._authed():
+                        return self._redirect("/")
+                    nxt = safe_next(unquote((parse_qs(query).get("next") or ["/"])[0]))
+                    return self._html(200, login_page(nxt))
+                if not self._authed():
+                    if path in PAGES or path in ("/", "/index.html", "/pin"):
+                        return self._redirect("/login?next=" + quote(path if path != "/index.html" else "/"))
+                    return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
                 if path in ("/", "/index.html"):
-                    self._send(200, home_page(_box_name(store)), "text/html; charset=utf-8")
+                    self._html(200, home_page(_box_name(store), pin_on))
+                elif path == "/pin":
+                    self._html(200, pin_page(pin_on))
                 elif path in PAGES:
                     fname, ctype = PAGES[path]
                     self._send(200, store.read(fname), ctype)
@@ -319,10 +547,73 @@ def make_handler(store):
             except Exception as e:
                 self._send(500, f"Server error: {e}")
 
-        def do_PUT(self):
+        # ---- POST: sign in / out, change PIN
+        def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if path not in ("/login", "/logout", "/pin"):
+                return self._send(404, "Not found")
+            form = self._form()
+            if form is None:
+                return self._send(400, "Bad form")
+            try:
+                if path == "/login":
+                    return self._post_login(form)
+                if path == "/logout":
+                    auth.end_sessions(auth.token_from(self.headers.get("Cookie")))
+                    return self._redirect("/login" if auth.pin() else "/", (("Set-Cookie", session_cookie(None)),))
+                return self._post_pin(form)
+            except OSError as e:
+                self._send(500, f"Cannot read or save the settings file: {e}")
+            except Exception as e:
+                self._send(500, f"Server error: {e}")
+
+        def _post_login(self, form):
+            if not auth.pin():
+                return self._redirect("/")
+            nxt = safe_next(form.get("next", "/"))
+            result = auth.check_pin(form.get("pin", ""))
+            if result == "locked":
+                return self._html(429, login_page(nxt, "Too many wrong tries. Wait a minute and try again."))
+            if result == "wrong":
+                return self._html(401, login_page(nxt, "Wrong PIN."))
+            self._redirect(nxt, (("Set-Cookie", session_cookie(auth.new_session())),))
+
+        def _post_pin(self, form):
+            pin_on = bool(auth.pin())
+            if pin_on and not self._authed():
+                return self._redirect("/login?next=/pin")
+            if pin_on:                                    # the current PIN is asked again, and counts toward the limit
+                result = auth.check_pin(form.get("current", ""))
+                if result == "locked":
+                    return self._html(429, pin_page(pin_on, "Too many wrong tries. Wait a minute and try again."))
+                if result == "wrong":
+                    return self._html(400, pin_page(pin_on, "The current PIN is wrong."))
+            new, again = form.get("new", "").strip(), form.get("again", "").strip()
+            if new != again:
+                return self._html(400, pin_page(pin_on, "The two new PINs are not the same."))
+            if new and not PIN_RE.match(new):
+                return self._html(400, pin_page(pin_on, "A PIN is 4 to 8 digits, numbers only."))
+            if not new and not pin_on:
+                return self._html(400, pin_page(pin_on, "Type a new PIN, twice."))
+            store.set_pin(new)
+            auth.end_sessions()                           # everyone else must sign in again with the new PIN
+            if new:
+                print("[web_config] PIN changed", flush=True)
+                return self._html(200, pin_page(True, "PIN saved. Other phones must sign in again.", bad=False),
+                                  (("Set-Cookie", session_cookie(auth.new_session())),))
+            print("[web_config] PIN turned off", flush=True)
+            self._html(200, pin_page(False, "PIN turned off.", bad=False), (("Set-Cookie", session_cookie(None)),))
+
+        # ---- PUT: save a settings file
+        def do_PUT(self):
+            path = unquote(self.path.split("?", 1)[0])
             if path not in CSVS:
                 return self._send(404, "Not found")
+            try:
+                if not self._authed():
+                    return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
+            except OSError as e:
+                return self._send(500, f"Cannot read the settings file: {e}")
             length = self.headers.get("Content-Length")
             if length is None or not length.isdigit():
                 return self._send(411, "Content-Length required")
@@ -352,8 +643,8 @@ def _box_name(store):
     return ""
 
 
-def make_server(store, port, host="0.0.0.0"):
-    return ThreadingHTTPServer((host, port), make_handler(store))
+def make_server(store, port, host="0.0.0.0", auth=None):
+    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store)))
 
 
 def main():

@@ -33,3 +33,4 @@ cloud_api_secret,, cloud upload: S3 secret access key. Stored as plain text
 cloud_when,between_windows, cloud upload: between_windows (default: while the box waits dark between capture windows) or anytime
 cloud_interval,60, cloud upload: minutes between upload attempts (10-1440). One also starts when each capture window ends
 cloud_bwlimit,, cloud upload: optional speed limit e.g. 2M (megabytes per second). Blank for none
+web_pin,, web app PIN (4-8 digits) for the settings pages you open from a phone. Blank = no PIN (default). Change it in the web app. A forgotten PIN: clear this value on the SD card. Stored as plain text
