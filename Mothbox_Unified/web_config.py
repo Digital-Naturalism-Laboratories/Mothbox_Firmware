@@ -47,6 +47,7 @@ import fcntl
 import hmac
 import html
 import io
+import json
 import os
 import re
 import secrets
@@ -370,14 +371,17 @@ STYLE = """
  input{width:100%;box-sizing:border-box;padding:.8rem;font-size:1.2rem;border:1px solid #999;border-radius:.5rem}
  button.go{margin-top:1rem;padding:.9rem 1.4rem;font-size:1.1rem;border:0;border-radius:.5rem;background:#2a6;color:#fff}
  .msg{padding:.7rem;border-radius:.5rem;margin:.8rem 0}.bad{background:#fdd}.good{background:#dfd}
+ h2{font-size:1rem;color:#666;margin:1.4rem 0 .3rem;text-transform:uppercase;letter-spacing:.05em}
+ table{width:100%;border-collapse:collapse;background:#fff;border-radius:.6rem;box-shadow:0 1px 3px #0003}
+ th{text-align:left;font-weight:normal;color:#666;padding:.55rem .8rem;width:40%}td{padding:.55rem .8rem}tr+tr{border-top:1px solid #eee}
  .soon,.net,.hint{color:#666;font-size:.9rem}.net{margin-top:1.6rem}
 """
 
 
-def page(title, body):
+def page(title, body, head=""):
     return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>{html.escape(title)}</title><style>{STYLE}</style></head><body>{body}</body></html>'
+            f'<title>{html.escape(title)}</title>{head}<style>{STYLE}</style></head><body>{body}</body></html>'
             ).encode("utf-8")
 
 
@@ -399,10 +403,27 @@ def home_page(name="", pin_on=False):
   <small>Name, schedule, time zone, power, wifi, cloud upload</small></a>
 <a class="card" href="/camera_settings_editor.html">Camera settings
   <small>Focus, exposure, calibration, image format</small></a>
+<a class="card" href="/status">Box status
+  <small>Mode, schedule, power, storage, last photo, network</small></a>
 <a class="card" href="/pin">Web app PIN<small>{pin_line}</small></a>
 {signout}
-<p class="soon">Coming later: box status, photo browser.</p>
+<p class="soon">Coming later: photo browser, test photo, logs.</p>
 <p class="net">{net}</p>""")
+
+
+def status_page(st):
+    alerts = "".join(f'<p class="msg bad">{html.escape(a)}</p>' for a in st.get("alerts", []))
+    sections = "".join(
+        f'<h2>{html.escape(sec["title"])}</h2><table>' +
+        "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>" for k, v in sec["rows"]) +
+        "</table>" for sec in st.get("sections", []))
+    when = time.strftime("%H:%M:%S", time.localtime(st.get("updated", time.time())))
+    return page("Mothbox status", f"""
+<p><a href="/">&larr; Home</a></p>
+<h1>{html.escape(st.get("name", ""))} status</h1>
+{alerts}{sections}
+<p class="hint">Updated {when}. This page refreshes itself every 30 seconds.
+<a href="/status.json">As JSON</a></p>""", head='<meta http-equiv="refresh" content="30">')
 
 
 def login_page(next_path="/", message="", bad=True):
@@ -507,7 +528,7 @@ def session_cookie(token):
 
 def safe_next(path):
     """Only ever send people back to one of our own pages."""
-    return path if path in PAGES or path in ("/", "/pin") else "/"
+    return path if path in PAGES or path in ("/", "/pin", "/status") else "/"
 
 
 # --------------------------------------------------------------------- server
@@ -595,6 +616,23 @@ def make_handler(store, auth):
                 return True
             return False
 
+        # ---- GET pages (signed in already): URL path -> handler(self, pin_on)
+        def _home(self, pin_on):
+            self._html(200, home_page(_box_name(store), pin_on))
+
+        def _pin(self, pin_on):
+            self._html(200, pin_page(pin_on))
+
+        def _status(self, pin_on):
+            self._html(200, status_page(self._gather()))
+
+        def _status_json(self, pin_on):
+            self._send(200, json.dumps(self._gather(), indent=1), "application/json; charset=utf-8")
+
+        def _gather(self):
+            import box_status
+            return box_status.gather(store.state, store.path("mothbox_settings.csv"))
+
         # ---- GET
         def do_GET(self):
             path = unquote(self.path.split("?", 1)[0])
@@ -612,13 +650,12 @@ def make_handler(store, auth):
                     nxt = safe_next(unquote((parse_qs(query).get("next") or ["/"])[0]))
                     return self._html(200, login_page(nxt))
                 if not self._authed():
-                    if path in PAGES or path in ("/", "/index.html", "/pin"):
+                    if path in PAGES or path in ROUTES and path != "/status.json":
                         return self._redirect("/login?next=" + quote(path if path != "/index.html" else "/"))
                     return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
-                if path in ("/", "/index.html"):
-                    self._html(200, home_page(_box_name(store), pin_on))
-                elif path == "/pin":
-                    self._html(200, pin_page(pin_on))
+                route = ROUTES.get(path)
+                if route:
+                    route(self, pin_on)
                 elif path in PAGES:
                     fname, ctype = PAGES[path]
                     self._send(200, store.read(fname), ctype)
@@ -713,18 +750,21 @@ def make_handler(store, auth):
             print(f"[web_config] saved {CSVS[path]}", flush=True)
             self._send(200, "Saved")
 
+    ROUTES = {"/": Handler._home, "/index.html": Handler._home, "/pin": Handler._pin,
+              "/status": Handler._status, "/status.json": Handler._status_json}
     return Handler
 
 
 def _box_name(store):
-    """The box's name from its settings file, for the page title (best effort)."""
+    """The name the box is actually using, as the e-ink display shows it (best effort).
+
+    The Scheduler writes it to name.txt: the generated name, or the manual one. The `name` row of
+    mothbox_settings.csv is only the request ('customName' means 'make one up'), so it is no use here."""
     try:
-        for r in parse_rows(decode(store.read("mothbox_settings.csv")))[1:]:
-            if len(r) >= 2 and r[0].strip() == "name":
-                return r[1].strip()
+        import box_status
+        return box_status.read_control(store.state, "name.txt", "name", "")
     except Exception:
-        pass
-    return ""
+        return ""
 
 
 def make_server(store, port, host="0.0.0.0", auth=None):

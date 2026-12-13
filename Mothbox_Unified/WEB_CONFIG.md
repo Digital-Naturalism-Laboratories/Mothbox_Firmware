@@ -15,8 +15,8 @@ ordinary firmware (Python standard library only: no new packages, no systemd uni
 
 **Steps, in order** (also step 11 of `zzzz_NewImageChecklist.txt`):
 
-1. **Deploy as usual** (README, "Deploying to a box"). New firmware files: `web_config.py`, `net_info.py`,
-   `scripts/setup_hotspot.sh`, `WEB_CONFIG.md`, `tests/test_web_config.py`, `tests/test_net_info.py`. The
+1. **Deploy as usual** (README, "Deploying to a box"). New firmware files: `web_config.py`, `net_info.py`, `box_status.py`,
+   `scripts/setup_hotspot.sh`, `WEB_CONFIG.md`, `tests/test_web_config.py`, `tests/test_net_info.py`, `tests/test_box_status.py`. The
    `mothbox_custom` folder gets the two updated `*_editor.html` files and two new rows in `mothbox_settings.csv`
    (`web_pin` blank = no PIN, `web_portal` = `redirect`). A box already in the field whose settings file lacks those rows
    needs nothing: the defaults are the same (the PIN page adds its row when someone sets a PIN).
@@ -170,12 +170,13 @@ the two updates. The replace is atomic, so the file is never half-written.
 | File | Role |
 |---|---|
 | `web_config.py` | the web server |
+| `box_status.py` | the Status page's data: the e-ink screen's facts (same files, same `display_render` formatting) plus uptime, CPU temperature, last photo; slow reads cached |
 | `net_info.py` | finds the box's addresses (display footer, home page); names the hotspot after the box; `--watch` refreshes the display when the address changes |
 | `scripts/setup_hotspot.sh` | one-time image setup: per-box hotspot name, hotspot DNS for the captive portal |
 | `Scheduler.py` | `start_web_config()`, `wait_for_address()` before the boot display |
 | `UpdateDisplay.py`, `display_render.py` | footer text |
 | `../mothbox_custom_Unified/*_editor.html` | the editors; saving over http shows the server's reason when it refuses a file |
-| `tests/test_web_config.py`, `tests/test_net_info.py` | tests |
+| `tests/test_web_config.py`, `tests/test_net_info.py`, `tests/test_box_status.py` | tests |
 
 Logs: `/home/pi/Desktop/Mothbox/logs/web_config_log.txt`. By hand on a dev machine:
 `python3 web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate`.
@@ -257,10 +258,11 @@ worked and Firefox hung; whether this permission is the cause there was still be
 4. Set a PIN on the **Web app PIN** page. Open the home page from a second phone: it asks for the PIN.
 5. Try a wrong PIN five times: sign-ins pause for a minute.
 6. Turn wifi off and on on the phone mid-edit, Save: expect the "lost the connection" message.
-7. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
+7. Open **Box status**: it should match the e-ink screen (mode, next wake, battery, storage, alerts). Unplug the camera and wait for the refresh: a red CAMERA DISCONNECTED bar appears.
+8. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
 
 ## Later
 
-Box status screen, photo browser, QR code on the e-ink display (the open hotspot name
+Photo browser, test photo from the camera, log viewer/download (all fit the stdlib server: a route plus a handler in `make_handler`'s `ROUTES`; Flask was considered again and still not needed), QR code on the e-ink display (the open hotspot name
 and address are fixed, so a QR code can carry both), optional `wifi_priority` setting,
 a password on the hotspot itself (the `accesspopup` script removes it by design).
