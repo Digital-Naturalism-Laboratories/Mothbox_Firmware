@@ -456,22 +456,31 @@ def render_status(info):
     mode = str(get("mode") or "?").upper()
     mode = MODE_NAMES.get(mode, mode)
     alerts = [str(a) for a in (get("alerts") or []) if a]
+    ver = f"{str(get('hw') or '').upper()} v{get('version', '?')}".strip()
     if alerts:
         # Inverted bar so it can't be mistaken for normal content; e-ink keeps
         # it up until the problem is fixed, unlike a blink pattern.
         draw.rectangle([0, FOOT_Y - 1, WIDTH, HEIGHT], fill=BLACK)
         x = tag(draw, 0, FOOT_Y, mode, inverted=True) + 4
         af = font("alert")
-        msg = fit(af, "  ".join("! " + a for a in alerts), WIDTH - x - 2)
+        full = "  ".join("! " + a for a in alerts)
+        # The model + version stays at the right when the alerts fit beside
+        # it; when they don't, the alerts get the whole bar.
+        ver_w = text_w(lf, ver) + 6
+        right = WIDTH - 1 - ver_w
+        if text_w(af, full) <= right - x - 2:
+            draw.text((WIDTH - 1 - text_w(lf, ver), FOOT_Y + 1), ver, font=lf, fill=WHITE)
+        else:
+            right = WIDTH
+        msg = fit(af, full, right - x - 2)
         top, bottom = af.getbbox(msg)[1], af.getbbox(msg)[3]
         ty = FOOT_Y - 1 + (HEIGHT - (FOOT_Y - 1) - (bottom - top)) // 2 - top
-        draw.text((x + (WIDTH - x - text_w(af, msg)) / 2, ty), msg, font=af, fill=WHITE)
+        draw.text((x + (right - x - text_w(af, msg)) / 2, ty), msg, font=af, fill=WHITE)
     else:
         draw.line([(0, FOOT_Y - 1), (WIDTH, FOOT_Y - 1)], fill=BLACK)
         x = tag(draw, 0, FOOT_Y, mode)
         gps = format_gps(get("lat"), get("lon"))
         draw.text((x + 4, FOOT_Y + 1), f"GPS {gps}" if gps else "no GPS", font=lf, fill=BLACK)
-        ver = f"{str(get('hw') or '').upper()} v{get('version', '?')}".strip()
         draw.text((WIDTH - 1 - text_w(lf, ver), FOOT_Y + 1), ver, font=lf, fill=BLACK)
     return image
 

@@ -48,6 +48,15 @@ check("an alert turns the footer into a black bar",
       black(status(alerts=["CAMERA DISCONNECTED"]), 248, 119), True)
 check("no alert: white footer", black(status(), 248, 119), False)
 
+def footer_right(img):
+    return img.crop((190, 111, 250, 122)).tobytes()
+short = ["CLOCK BATTERY LOW"]
+check("a short alert leaves the model + version showing",
+      footer_right(status(alerts=short, version="6.1.5")) != footer_right(status(alerts=short, version="9.9.9")), True)
+long_ = ["CLOCK LOST - SET TIME", "NO CLOCK BATTERY"]
+check("alerts too long for both: the alerts get the whole bar",
+      footer_right(status(alerts=long_, version="6.1.5")) == footer_right(status(alerts=long_, version="9.9.9")), True)
+
 # --- the widest real auto-names fit beside "100%" without an ellipsis ------
 # (found by measuring every combination wordlist.csv can generate)
 batt100 = 26 + r.text_w(r.font("big"), "100%") + 1 + 3
