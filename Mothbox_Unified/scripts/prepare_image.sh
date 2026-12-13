@@ -29,6 +29,7 @@ echo "  - delete all photos:    $(count $MB/photos) in photos/, $(count $MB/phot
 echo "  - delete all logs:      $(count $MB/logs) files in logs/"
 echo "  - wipe per-box state:   $STATE/*.txt + clock_battery_log.csv (name, GPS, calibration, schedule, coin cell)"
 echo "  - keep the ssh host keys, so every box from this image has the same one"
+echo "  - reset the saved hotspot's name to the default 'mothboxwifi' (each box renames its own at boot)"
 echo "  - tidy the boot partition and the apt / journal caches"
 read -r -p "Type yes to continue: " answer
 [ "$answer" = "yes" ] || { echo "Stopped -- nothing was changed."; exit 1; }
@@ -94,6 +95,29 @@ if [ -n "$AP" ]; then
 else
   warn "no working AccessPopup hotspot profile -- boxes away from known wifi will have no hotspot"
 fi
+# Each box names its own hotspot, and the hotspot's DNS points at the box so phones' internet checks reach the
+# web app (WEB_CONFIG.md). Both are image changes made by scripts/setup_hotspot.sh.
+# The saved hotspot profile carries THIS master's hotspot name (mothbox-<master name>). Put the default back so
+# a freshly flashed box does not advertise the master's name for its first minute; Scheduler.py renames it
+# to the box's own name at every boot. (hotspot_ssid.txt itself is wiped with the other state/*.txt.)
+if [ -n "$AP" ]; then
+  CUR=$(nmcli -g 802-11-wireless.ssid connection show AccessPopup 2>/dev/null | tr -d '\r\n')
+  if [ "$CUR" != "mothboxwifi" ]; then
+    nmcli connection modify AccessPopup 802-11-wireless.ssid mothboxwifi 2>/dev/null \
+      && ok "saved hotspot name reset from '$CUR' to the default 'mothboxwifi'" \
+      || warn "could not reset the hotspot name (it is '$CUR'): sudo nmcli connection modify AccessPopup 802-11-wireless.ssid mothboxwifi"
+  fi
+fi
+if grep -q "hotspot_ssid.txt" /usr/bin/accesspopup 2>/dev/null; then
+  ok "accesspopup reads the per-box hotspot name"
+else
+  warn "every box would share one hotspot name -- run: sudo bash /home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh"
+fi
+if [ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ]; then
+  ok "hotspot DNS points at the box (captive portal)"
+else
+  warn "no hotspot DNS file -- phones will say 'no internet' and may switch to mobile data: sudo bash /home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh"
+fi
 
 hdr "Boot partition (5d)"
 EXPECTED="camera_settings.csv
@@ -149,6 +173,18 @@ else
 fi
 rm -f "$STATE/cloud_confirmed.txt" "$STATE/cloud_status.json" "$STATE/rclone.conf"
 ok "cloud upload ledger, status and the box's rclone.conf copy cleared"
+
+hdr "Web app PIN and phone check (WEB_CONFIG.md)"
+# A PIN set while testing would ship to every box, and a box's owner could not tell why the settings page asks for one.
+WPIN=$(grep -E "^web_pin," "$FAT/mothbox_settings.csv" | tail -1 | cut -d, -f2 | tr -d ' \r')
+if [ -n "$WPIN" ]; then
+  warn "a web app PIN is set in the settings (would ship to every box). Clear the web_pin value, or re-rsync mothbox_custom_Unified"
+else
+  ok "no web app PIN in the settings (the default: off)"
+fi
+WPORTAL=$(grep -E "^web_portal," "$FAT/mothbox_settings.csv" | tail -1 | cut -d, -f2 | tr -d ' \r')
+echo "  web_portal = ${WPORTAL:-<missing: defaults to redirect>}  (shipped default: redirect)"
+[ -z "$WPORTAL" ] || [ "$WPORTAL" = "redirect" ] || warn "web_portal is not the shipped default 'redirect'"
 
 hdr "Clock coin cell"
 CELL=$(grep -E "^rtc_battery," "$FAT/mothbox_settings.csv" | cut -d, -f2 | tr -d ' \r')

@@ -15,6 +15,10 @@ Deploy `Mothbox_Unified/*` to `/home/pi/Desktop/Mothbox/` and `mothbox_custom_Un
 
 ## Deploying to a box
 
+> **New in the phone settings web app:** the image needs a one-time step (`scripts/setup_hotspot.sh`) that is not part of an
+> ordinary rsync. Image maintainers: read `Mothbox_Unified/WEB_CONFIG.md`, section "For the image maintainer", and step 11
+> of `Mothbox_Unified/zzzz_NewImageChecklist.txt`.
+
 Run both from the **Mac**, not from an SSH session on the Pi:
 
 ```bash
@@ -70,7 +74,7 @@ What differs per board, all handled inside `mothbox_hw.py`:
 
 ## Unreleased -- settings from a phone (web config app)
 
-In Debug, Party and HI POWER the box now serves a small web app: join its network (known wifi first, hotspot as the fallback), open the address shown in the e-ink footer, and edit the Mothbox and camera settings in the browser. No SD card needed. Secrets in the settings file are hidden in the browser, and an optional PIN (off by default, set from the web app; clear `web_pin` on the SD card if forgotten) protects it. The hotspot is `mothboxwifi` (open) at `http://192.168.50.5/`, and it only appears when no saved wifi network is in range. Design, the network-priority decision and how to change it: `Mothbox_Unified/WEB_CONFIG.md`. New: `web_config.py`, `net_info.py`. Version number not bumped yet.
+In Debug, Party and HI POWER the box now serves a small web app: join its network (known wifi first, hotspot as the fallback), open the address shown in the e-ink footer, and edit the Mothbox and camera settings in the browser. No SD card needed. Secrets in the settings file are hidden in the browser, and an optional PIN (off by default, set from the web app; clear `web_pin` on the SD card if forgotten) protects it. The hotspot is named after the box (`mothbox-<name>`, open) at `http://192.168.50.5/`, and it only appears when no saved wifi network is in range. Phones get a "sign in to network" prompt that opens the app (setting `web_portal`). **Run `scripts/setup_hotspot.sh` once on the image master** for the per-box name and the portal. Design, the network-priority decision and how to change it: `Mothbox_Unified/WEB_CONFIG.md`. New: `web_config.py`, `net_info.py`. Version number not bumped yet.
 
 ## 6.0.2 -- storage safety and bounded shutdown
 

@@ -74,6 +74,37 @@ check("port file read", ni.web_port(pf), 8080)
 check("footer adds a non-default port", ni.footer_text(links, 8080), "FieldNet 192.168.1.5:8080")
 check("footer omits port 80", ni.footer_text(links, 80), "FieldNet 192.168.1.5")
 
+# --- per-box hotspot name
+check("hotspot name from the box name", ni.hotspot_ssid_for("nastyMara"), "mothbox-nastyMara")
+check("accents folded", ni.hotspot_ssid_for("ñandúAmarillo"), "mothbox-nanduAmarillo")
+check("junk characters dropped", ni.hotspot_ssid_for("my box!/1"), "mothbox-mybox1")
+check("no name yet -> plain prefix", (ni.hotspot_ssid_for(""), ni.hotspot_ssid_for(None), ni.hotspot_ssid_for("日本")), ("mothbox",) * 3)
+check("never longer than a wifi name can be", len(ni.hotspot_ssid_for("x" * 100).encode()), 32)
+
+calls = []
+def fake_run(saved, active):
+    def run(cmd):
+        calls.append(cmd)
+        if cmd[:3] == ["nmcli", "-g", "802-11-wireless.ssid"]: return saved + "\n"
+        if "--active" in cmd: return active
+        return ""
+    return run
+d = tempfile.mkdtemp(); sf = os.path.join(d, "state", "hotspot_ssid.txt")
+check("returns the name", ni.apply_hotspot_name("nastyMara", sf, run=fake_run("mothboxwifi", "AccessPopup\n")), "mothbox-nastyMara")
+check("name file written", open(sf).read(), "mothbox-nastyMara\n")
+check("profile changed", ["nmcli", "connection", "modify", "AccessPopup", "802-11-wireless.ssid", "mothbox-nastyMara"] in calls, True)
+check("hotspot re-upped because it is up", ["nmcli", "connection", "up", "AccessPopup"] in calls, True)
+calls.clear()
+ni.apply_hotspot_name("nastyMara", sf, run=fake_run("mothbox-nastyMara", "AccessPopup\n"))
+check("already right: nothing changed, hotspot not disturbed", [c for c in calls if c[1] in ("connection",) and c[2] in ("modify", "up")], [])
+calls.clear()
+ni.apply_hotspot_name("nastyMara", sf, run=fake_run("mothboxwifi", "Radio snack\n"))
+check("hotspot not up: profile changed but not brought up", (["nmcli", "connection", "up", "AccessPopup"] in calls, any(c[2:3] == ["modify"] for c in calls)), (False, True))
+calls.clear()
+ni.apply_hotspot_name("nastyMara", sf, run=fake_run("", ""))
+check("no profile yet: left for accesspopup to create", any(c[2:3] == ["modify"] for c in calls), False)
+check("unwritable state dir: returns '' and does not raise", ni.apply_hotspot_name("x", "/proc/nope/x.txt", run=fake_run("", "")), "")
+
 if failures:
     print(f"\n{failures} check(s) FAILED")
     sys.exit(1)

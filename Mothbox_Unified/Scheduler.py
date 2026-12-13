@@ -653,6 +653,9 @@ def load_settings(filename):
                     result["gps"] = value.strip().lower() in ("true", "1", "yes", "on")
                 elif setting == "cloud_upload":
                     result["cloud_upload"] = value.strip().lower() in ("true", "1", "yes", "on")
+                elif setting == "web_portal":
+                    # How the hotspot answers phones' "is there internet?" checks: read only by web_config.py.
+                    pass
                 elif setting == "web_pin":
                     # The phone-config web app's optional PIN: read only by web_config.py.
                     pass
@@ -2181,6 +2184,14 @@ if mode=="QR_PROG":
 
 # ----- Mode kills desktop mode for everything but DEBUG and PARTY   
 configure_display_for_mode(mode)
+
+# The hotspot is named after this box ("mothbox-<name>") so a workshop full of Mothboxes can tell them apart.
+# Cheap (a file write and an nmcli call) and radio-independent, so it runs in every mode.
+try:
+    _box_name = get_control_values(os.path.join(CONTROL_ROOT, "name.txt")).get("name", "")
+    log_info(f"Hotspot name: {net_info.apply_hotspot_name(_box_name) or '(could not be set)'}")
+except Exception as e:
+    log_warn(f"Could not set the hotspot name ({e})")
 
 configure_wifi_for_mode(mode)
 

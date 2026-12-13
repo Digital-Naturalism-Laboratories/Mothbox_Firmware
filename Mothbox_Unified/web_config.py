@@ -83,6 +83,25 @@ SESSION_S = 12 * 3600                          # a signed-in phone stays signed 
 MAX_FAILS, FAIL_WINDOW_S = 5, 60               # wrong PINs allowed per window, over ALL clients
 MAX_FORM = 4096
 
+# CAPTIVE PORTAL. A phone joining wifi asks a well-known web address "is there internet?".
+# The hotspot has none, so Android marks it "no internet" and may flip Chrome to mobile data
+# mid-page (ERR_NETWORK_CHANGED). Hotspot DNS points every name at this box (see
+# scripts/setup_hotspot.sh), so those questions arrive here. The web_portal setting picks the answer:
+#   redirect (default)  "sign in to network": the phone offers to open this app, and afterwards uses the network
+#   internet            "yes, internet": plain success replies, so the phone just stays on the network
+#   off                 no special handling
+PORTAL_KEY, PORTAL_MODES, PORTAL_DEFAULT = "web_portal", ("redirect", "internet", "off"), "redirect"
+PROBES = {                                     # path -> (status, content type, body) when answering "internet"
+    "/generate_204": (204, "text/plain", ""),                                   # Android, Chrome
+    "/gen_204": (204, "text/plain", ""),
+    "/hotspot-detect.html": (200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"),
+    "/library/test/success.html": (200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"),  # Apple
+    "/connecttest.txt": (200, "text/plain", "Microsoft Connect Test"),          # Windows
+    "/ncsi.txt": (200, "text/plain", "Microsoft NCSI"),
+    "/success.txt": (200, "text/plain", "success\n"),                           # Firefox
+}
+IPV4 = re.compile(r"^[0-9]{1,3}(\.[0-9]{1,3}){3}$")
+
 PAGES = {                                      # URL path -> (file name, content type)
     "/camera_settings_editor.html":  ("camera_settings_editor.html",  "text/html; charset=utf-8"),
     "/mothbox_settings_editor.html": ("mothbox_settings_editor.html", "text/html; charset=utf-8"),
@@ -284,6 +303,21 @@ class Store:
             row = list(keep)
             rows.insert(at if at is not None else len(rows), row)
 
+    def read_setting(self, key, default=""):
+        """A value from the settings file (last occurrence wins); `default` if absent or unreadable."""
+        value = default
+        try:
+            for r in self._stored_rows()[1:]:
+                if len(r) >= 2 and r[0].strip() == key:
+                    value = r[1].strip()
+        except OSError:
+            pass
+        return value
+
+    def portal_mode(self):
+        mode = self.read_setting(PORTAL_KEY, PORTAL_DEFAULT).lower()
+        return mode if mode in PORTAL_MODES else PORTAL_DEFAULT
+
     def set_pin(self, new_pin):
         """Write the web_pin row ('' turns the PIN off). Same safe write as any save."""
         with self._locked():
@@ -478,12 +512,32 @@ def safe_next(path):
 
 # --------------------------------------------------------------------- server
 
+def browser_of(user_agent):
+    """'Firefox/133.0', 'Chrome/120', 'Android-captive-portal-check'... from a User-Agent, for the log."""
+    ua = user_agent or ""
+    for token in ("Firefox", "SamsungBrowser", "EdgA", "OPR", "Chrome", "CaptiveNetworkSupport", "Safari", "Dalvik", "curl"):
+        m = re.search(re.escape(token) + r"[/ ]?([0-9]+)?", ua)
+        if m:
+            return token + (("/" + m.group(1)) if m.group(1) else "")
+    return (ua[:25] or "no-UA").replace(" ", "_")
+
+
 def make_handler(store, auth):
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
 
+        timeout = 30        # an idle or half-open connection (browsers open spare ones) is dropped, not kept for ever
+
         def log_message(self, fmt, *args):
-            print(f"[web_config] {self.address_string()} {fmt % args}", flush=True)
+            # Timestamp, client, which browser and which address it asked for: enough to tell a
+            # Firefox attempt from a Chrome one when a phone cannot load the page.
+            print(f"[web_config] {time.strftime('%H:%M:%S')} {self.address_string()} "
+                  f"{browser_of(self.headers.get('User-Agent'))} host={self.headers.get('Host', '-')} {fmt % args}", flush=True)
+
+        def setup(self):
+            super().setup()
+            # A connection that arrives but never sends a request would otherwise leave no trace at all.
+            print(f"[web_config] {time.strftime('%H:%M:%S')} {self.client_address[0]} connected", flush=True)
 
         def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=()):
             if isinstance(body, str):
@@ -513,10 +567,40 @@ def make_handler(store, auth):
             raw = self.rfile.read(int(length)).decode("utf-8", "replace")
             return {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
 
+        # ---- captive portal
+        def _portal_url(self):
+            ip, port = self.connection.getsockname()[:2]
+            return f"http://{ip}/" if port == 80 else f"http://{ip}:{port}/"
+
+        def _foreign_host(self):
+            """True when the request was for some other website (hotspot DNS sent it here)."""
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+            return bool(host) and not IPV4.match(host) and host not in ("localhost", "mothbox") \
+                and not host.endswith(".local")
+
+        def _portal(self, path):
+            """-> True if the request was a phone's internet check (or a stray website) and has been answered."""
+            mode = store.portal_mode()
+            if mode == "off":
+                return False
+            if path in PROBES:
+                if mode == "internet":
+                    code, ctype, body = PROBES[path]
+                    self._send(code, body, ctype + "; charset=utf-8")
+                else:
+                    self._send(302, b"", headers=(("Location", self._portal_url()),))
+                return True
+            if mode == "redirect" and self._foreign_host():
+                self._send(302, b"", headers=(("Location", self._portal_url()),))
+                return True
+            return False
+
         # ---- GET
         def do_GET(self):
             path = unquote(self.path.split("?", 1)[0])
             query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            if self._portal(path):                     # before sign-in: a phone's check carries no cookie
+                return
             try:
                 pin_on = bool(auth.pin())
             except OSError as e:

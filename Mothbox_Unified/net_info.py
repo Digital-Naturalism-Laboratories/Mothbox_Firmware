@@ -11,8 +11,11 @@ first, hotspot as the fallback).
 Pure parsing functions are separate from the commands that feed them so the
 tests can use canned output.
 """
+import os
+import re
 import subprocess
 import sys
+import unicodedata
 
 PORT_FILE = "/run/mothbox_web_port"   # written by web_config.py while it runs; /run is cleared at boot
 HOTSPOT_PROFILE = "AccessPopup"     # NetworkManager profile name of the box's own hotspot
@@ -134,6 +137,68 @@ def display_text():
 def signature(links):
     """Stable string for 'did the addresses change?' checks."""
     return "|".join(f"{l['iface']}={l['ip']}" for l in links)
+
+
+# ------------------------------------------------------------- per-box hotspot name
+#
+# Workshops power on many Mothboxes at once, so each box names its own hotspot after
+# itself: "mothbox-<box name>" (the box name is the one on the display, e.g. nastyMara).
+# The accesspopup script reads the name from SSID_FILE when it (re)creates the hotspot
+# profile (scripts/setup_hotspot.sh patches it to), and apply_hotspot_name() also changes
+# the saved profile directly, so a rename or a first boot takes effect without waiting.
+
+SSID_PREFIX = "mothbox-"
+SSID_FILE = "/var/lib/mothbox/state/hotspot_ssid.txt"
+
+
+def hotspot_ssid_for(name):
+    """'mothbox-' + the box name, made safe for a wifi name: plain letters and digits
+    (accents folded: ñandú -> nandu), at most 32 bytes. '' name gives the plain prefix
+    without the dash ('mothbox') so a box that has no name yet still has a valid SSID."""
+    folded = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode("ascii")
+    clean = re.sub(r"[^A-Za-z0-9]", "", folded)
+    if not clean:
+        return SSID_PREFIX.rstrip("-")
+    return (SSID_PREFIX + clean)[:32]
+
+
+def apply_hotspot_name(name, ssid_file=SSID_FILE, run=None):
+    """
+    Make the hotspot carry this box's own name. Called by Scheduler.py at boot; never raises.
+      1. write SSID_FILE (what the patched accesspopup script reads);
+      2. if the saved AccessPopup profile has a different SSID, change it;
+      3. if the hotspot is up right now, bring it up again so the new name shows
+         (only when the name actually changed: a first boot or a rename).
+    Returns the SSID, or '' if it could not be set. `run` is for the tests.
+    """
+    ssid = hotspot_ssid_for(name)
+    try:
+        os.makedirs(os.path.dirname(ssid_file), exist_ok=True)
+        tmp = ssid_file + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(ssid + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, ssid_file)
+    except OSError:
+        return ""
+
+    def sh(cmd):
+        if run:
+            return run(cmd)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+
+    try:
+        saved = sh(["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", HOTSPOT_PROFILE]).strip()
+        if not saved or saved == ssid:
+            return ssid                      # no profile yet (the script will create it with this name), or already right
+        sh(["nmcli", "connection", "modify", HOTSPOT_PROFILE, "802-11-wireless.ssid", ssid])
+        active = sh(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"]).splitlines()
+        if HOTSPOT_PROFILE in [a.strip() for a in active]:
+            sh(["nmcli", "connection", "up", HOTSPOT_PROFILE])
+    except Exception:
+        pass
+    return ssid
 
 
 def watch(refresh, current=display_text, step_s=15, sleep=None, max_checks=None):

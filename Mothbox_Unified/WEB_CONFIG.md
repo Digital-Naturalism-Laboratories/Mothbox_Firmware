@@ -3,6 +3,53 @@
 Connect to the Mothbox from a phone or laptop and edit its two settings files in
 a browser, without taking the SD card out.
 
+## For the image maintainer (what to do when this is merged)
+
+**Two things live outside this repository and must be done on the image master, once.** Everything else is
+ordinary firmware (Python standard library only: no new packages, no systemd units, no firewall changes).
+
+| Outside-the-repo change | Why | Done by |
+|---|---|---|
+| `/usr/bin/accesspopup`: the `ap_ssid=` line reads `/var/lib/mothbox/state/hotspot_ssid.txt` | every box names its own hotspot `mothbox-<box name>` (workshops) | `scripts/setup_hotspot.sh` |
+| `/etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf` (`address=/#/192.168.50.5`) | phones' "is there internet?" check reaches the box, so Android does not flip Chrome to mobile data | `scripts/setup_hotspot.sh` |
+
+**Steps, in order** (also step 11 of `zzzz_NewImageChecklist.txt`):
+
+1. **Deploy as usual** (README, "Deploying to a box"). New firmware files: `web_config.py`, `net_info.py`,
+   `scripts/setup_hotspot.sh`, `WEB_CONFIG.md`, `tests/test_web_config.py`, `tests/test_net_info.py`. The
+   `mothbox_custom` folder gets the two updated `*_editor.html` files and two new rows in `mothbox_settings.csv`
+   (`web_pin` blank = no PIN, `web_portal` = `redirect`). A box already in the field whose settings file lacks those rows
+   needs nothing: the defaults are the same (the PIN page adds its row when someone sets a PIN).
+2. **On the master, once:** `sudo bash /home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh`, then reboot. It is safe to run
+   again, keeps the original as `/usr/bin/accesspopup.orig`, and checks the DNS file with `dnsmasq --test`.
+   **Run it again if AccessPopup is ever reinstalled or upgraded** (the installer overwrites the patched line).
+3. **Check:** `bash /home/pi/Desktop/Mothbox/scripts/setup_new_image.sh` (section 6 must show no WARN or FAIL), then a phone
+   test (below). From a laptop on the hotspot, `nslookup example.com 192.168.50.5` should answer `192.168.50.5`.
+4. **Prepare the image** with `scripts/prepare_image.sh` as before. It now also resets the saved hotspot name to
+   `mothboxwifi`, warns if a `web_pin` was left set, and (like all per-box state) wipes `hotspot_ssid.txt`.
+5. **Release:** bump the version files (checklist step 2), and turn the README "Unreleased" changelog heading into the
+   version number.
+6. **After flashing a box:** its hotspot shows the default `mothboxwifi` for the first minute, then renames itself to
+   `mothbox-<name on the e-ink display>`. With several boxes powered on, each must show its own.
+
+**If something is wrong**
+
+| Symptom | Likely cause and fix |
+|---|---|
+| No hotspot at all | A saved wifi network is in range (the box joins it instead; the footer shows which). Go out of range, or `sudo accesspopup -a`. Radio is off in Active mode. |
+| Hotspot works but phones say "no internet" and Chrome shows `ERR_NETWORK_CHANGED` | The DNS file is missing (`setup_new_image.sh` warns), or `web_portal` is `off`. |
+| Hotspot appears but phones get no address | The DNS file may be rejected: `sudo rm /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf`, restart the hotspot, and tell the developers. |
+| Every box has the same hotspot name | `accesspopup` is not patched: run `setup_hotspot.sh`. |
+| A browser hangs, then "unable to connect" (Android 17) | Phone permission, see "A browser hangs" below. Not a box fault. |
+
+**Decisions left open for the maintainer** (all can be changed without touching the image):
+
+- `web_portal` ships as `redirect`. `internet` also worked on the one phone tested; compare on more phones before
+  changing the default (pros and cons are in the "Hotspot name per box" section).
+- The hotspot is **open** (no WPA password): the `accesspopup` script removes the password on purpose. The optional PIN
+  protects the web app, not the network. A WPA hotspot would need that script changed and the display/QR code to show a password.
+- The PIN is plain text on the boot partition and travels over plain http. It stops casual access only.
+
 ## Using it
 
 1. Put the box in **Debug**, **Party** or **HI POWER** mode. These are the modes
@@ -16,9 +63,11 @@ a browser, without taking the SD card out.
    when the box next starts up.
 5. Optional: open **Web app PIN** on the home page to protect it (see below).
 
-**On the hotspot** (what the image ships with): the network is called
-**`mothboxwifi`**, it is **open (no password)**, and the box is at
-**`http://192.168.50.5/`**. (`AccessPopup` is only the internal profile name.)
+**On the hotspot:** the network is called **`mothbox-<box name>`** (the box name is the
+one on the e-ink display, e.g. `mothbox-nastyMara`, so many boxes at a workshop can be
+told apart), it is **open (no password)**, and the box is at **`http://192.168.50.5/`**.
+(`AccessPopup` is only the internal profile name.) A box with no name yet, or an image
+without the one-time setup below, shows the old shared name `mothboxwifi`.
 
 **No hotspot while a saved network is in range.** The box joins any saved wifi it
 can see (the image ships several), and only raises the hotspot when it finds none.
@@ -121,7 +170,8 @@ the two updates. The replace is atomic, so the file is never half-written.
 | File | Role |
 |---|---|
 | `web_config.py` | the web server |
-| `net_info.py` | finds the box's addresses (display footer, home page); `--watch` refreshes the display when the address changes |
+| `net_info.py` | finds the box's addresses (display footer, home page); names the hotspot after the box; `--watch` refreshes the display when the address changes |
+| `scripts/setup_hotspot.sh` | one-time image setup: per-box hotspot name, hotspot DNS for the captive portal |
 | `Scheduler.py` | `start_web_config()`, `wait_for_address()` before the boot display |
 | `UpdateDisplay.py`, `display_render.py` | footer text |
 | `../mothbox_custom_Unified/*_editor.html` | the editors; saving over http shows the server's reason when it refuses a file |
@@ -130,6 +180,43 @@ the two updates. The replace is atomic, so the file is never half-written.
 Logs: `/home/pi/Desktop/Mothbox/logs/web_config_log.txt`. By hand on a dev machine:
 `python3 web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate`.
 
+## Hotspot name per box, and the phone's "no internet" check
+
+Two things in the OS image cannot be changed from this repo, so
+**`scripts/setup_hotspot.sh` is run once on the image master** (`sudo bash
+/home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh`; safe to repeat;
+`scripts/prepare_image.sh` warns if it was never run):
+
+1. **Per-box hotspot name.** `Scheduler.py` writes `mothbox-<box name>` to
+   `/var/lib/mothbox/state/hotspot_ssid.txt` and changes the saved hotspot profile
+   (`net_info.apply_hotspot_name`; accents and symbols dropped, 32 characters at most).
+   The script makes `/usr/bin/accesspopup` read that file, so a profile it has to recreate
+   keeps the name too. Rename the box and the hotspot is renamed at the next boot (a hotspot
+   that is up restarts once).
+2. **Hotspot DNS that points every name at the box**
+   (`/etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf`). Without it a phone's
+   "is there internet?" check never reaches the box.
+
+**Why:** Android tests each wifi network for internet. The hotspot has none, so Android says
+"no internet" and, with mobile data on, may move Chrome to mobile data in the middle of a page
+(`ERR_NETWORK_CHANGED`). Confirmed on a real phone: it works with mobile data off.
+
+**What the box does about it** (the `web_portal` setting in `mothbox_settings.csv`, shown under
+"Other settings" in the editor):
+
+| `web_portal` | Answer to the phone's check | Result |
+|---|---|---|
+| `redirect` (default) | "sign in to network", pointing at the app | Android shows **Sign in to network**; tapping it opens the app. The network then counts as usable. |
+| `internet` | "yes, there is internet" | The phone just stays connected and Chrome works as normal. Experimental: Android also checks over https, which the box cannot answer, so some versions may show "limited connection". |
+| `off` | nothing special | The old behaviour: turn mobile data off on the phone. |
+
+Phones' checks are answered before the PIN, so there is no sign-in loop. Try `redirect`
+first; if the sign-in sheet is awkward, try `internet`.
+
+**Without any of this**, the phone-side workarounds still work: turn mobile data off while
+using the box, or answer "Stay connected" to the no-internet prompt (Android remembers it
+per network name, so with a different name per box the prompt comes once per box).
+
 ## Known behaviour to watch on real phones
 
 - **A phone can be dropped briefly on the hotspot.** While the hotspot is up and the box
@@ -137,14 +224,35 @@ Logs: `/home/pi/Desktop/Mothbox/logs/web_config_log.txt`. By hand on a dev machi
   which can interrupt connected clients. The editors now say so ("Lost the connection --
   nothing was saved") and keep your changes on the page instead of downloading a file.
 - **The hotspot has no internet.** Phones may ask to switch networks or drop the
-  connection; keep it. Captive-portal pop-ups are not handled.
+  connection; keep it. See the captive-portal section above for the fix.
 - If a known network comes into range the box leaves the hotspot for it (and the address changes).
   The display footer updates.
 
+## A browser hangs, then "unable to connect" (Android 17)
+
+Android 17 blocks connections to local addresses (like the box's `192.168.50.5`) by default for apps
+that target Android 17, until the user grants a **Nearby devices / Local network** permission
+(`ACCESS_LOCAL_NETWORK`; [Android docs](https://developer.android.com/privacy-and-security/local-network-permission)).
+A blocked connection simply times out, which looks exactly like the box not answering, and the
+box's log shows nothing from that browser. Apps that target older Android versions are not affected, so
+one browser can work while another on the same phone fails. Firefox for Android added the permission in
+version 155 ([Mozilla bug 2044968](https://bugzilla.mozilla.org/show_bug.cgi?id=2044968)); it also has its own
+site setting, "Local network devices"
+([Mozilla help](https://support.mozilla.org/en-US/kb/control-personal-device-local-network-permissions-firefox-android)).
+
+Check: Android Settings > Apps > the browser > Permissions > **Nearby devices** (Allow), and in Firefox
+Settings > Site settings > Local network devices. A control test that does not involve the Mothbox: open the
+router's admin page (e.g. `http://192.168.1.1/`) in the same browser on home wifi; if that hangs too, it is the
+phone, not the box. (Status: found while testing an Android 17 phone with Firefox 162, where Chrome
+worked and Firefox hung; whether this permission is the cause there was still being confirmed.)
+
 ## Testing on phones (checklist)
 
-1. Out of range of saved wifi (or `sudo accesspopup -a`), Debug mode: `mothboxwifi` appears.
-2. Join it, open `http://192.168.50.5/` (the footer shows the address too).
+0. Once per image: `sudo bash scripts/setup_hotspot.sh`, reboot.
+1. Out of range of saved wifi (or `sudo accesspopup -a`), Debug mode: `mothbox-<name>` appears
+   (the name on the e-ink display). With two boxes on at once, each shows its own.
+2. Join it, with mobile data ON. Android should offer **Sign in to network** (`web_portal` =
+   `redirect`); tap it and the app opens. Then try the same in Chrome at `http://192.168.50.5/`.
 3. Open both editors, change a value, Save: the status line says it saved. Reload to confirm.
 4. Set a PIN on the **Web app PIN** page. Open the home page from a second phone: it asks for the PIN.
 5. Try a wrong PIN five times: sign-ins pause for a minute.
