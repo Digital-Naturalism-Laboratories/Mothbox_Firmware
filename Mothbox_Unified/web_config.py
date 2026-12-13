@@ -45,6 +45,7 @@ import contextlib
 import csv
 import fcntl
 import hmac
+import mimetypes
 import html
 import io
 import json
@@ -61,6 +62,8 @@ from urllib.parse import parse_qs, quote, unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import log_browser
+import photo_browser
 
 try:
     import mothbox_paths
@@ -70,6 +73,7 @@ except Exception:                              # running on a dev machine
     DEFAULT_DIR = os.path.join(HERE, "..", "mothbox_custom_Unified")
     DEFAULT_STATE = "/tmp/mothbox_state"
 
+PHOTO_ROOTS = ("/home/pi/Desktop/Mothbox/photos", "/home/pi/Desktop/Mothbox/photos_backedup")
 PORT_FILE = "/run/mothbox_web_port"           # net_info.web_port() reads it (the e-ink footer)
 MAX_BODY = 256 * 1024                          # the real files are ~10-20 KB
 PLACEHOLDER = "********"                       # shown instead of a stored secret
@@ -374,6 +378,11 @@ STYLE = """
  h2{font-size:1rem;color:#666;margin:1.4rem 0 .3rem;text-transform:uppercase;letter-spacing:.05em}
  table{width:100%;border-collapse:collapse;background:#fff;border-radius:.6rem;box-shadow:0 1px 3px #0003}
  th{text-align:left;font-weight:normal;color:#666;padding:.55rem .8rem;width:40%}td{padding:.55rem .8rem}tr+tr{border-top:1px solid #eee}
+ .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(7rem,1fr));gap:.5rem}
+ a.th{display:block;background:#fff;border-radius:.4rem;box-shadow:0 1px 3px #0003;text-decoration:none;color:#222;font-size:.75rem;text-align:center;overflow:hidden}
+ a.th img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;background:#ddd}a.th span{display:block;padding:.25rem}
+ pre.log{white-space:pre-wrap;word-break:break-word;font:.72rem/1.35 ui-monospace,monospace;background:#fff;padding:.6rem;border-radius:.4rem;box-shadow:0 1px 3px #0003}
+ img.big{width:100%;height:auto;border-radius:.4rem;background:#ddd}h1.small{font-size:1.1rem}
  .soon,.net,.hint{color:#666;font-size:.9rem}.net{margin-top:1.6rem}
 """
 
@@ -405,9 +414,13 @@ def home_page(name="", pin_on=False):
   <small>Focus, exposure, calibration, image format</small></a>
 <a class="card" href="/status">Box status
   <small>Mode, schedule, power, storage, last photo, network</small></a>
+<a class="card" href="/photos">Photos
+  <small>Browse the nights, see thumbnails, download full-size photos</small></a>
+<a class="card" href="/logs">Logs
+  <small>Read the box's log files on the phone, or download them</small></a>
 <a class="card" href="/pin">Web app PIN<small>{pin_line}</small></a>
 {signout}
-<p class="soon">Coming later: photo browser, test photo, logs.</p>
+<p class="soon">Coming later: test photo.</p>
 <p class="net">{net}</p>""")
 
 
@@ -424,6 +437,74 @@ def status_page(st):
 {alerts}{sections}
 <p class="hint">Updated {when}. This page refreshes itself every 30 seconds.
 <a href="/status.json">As JSON</a></p>""", head='<meta http-equiv="refresh" content="30">')
+
+
+def nights_page(nights):
+    if not nights:
+        body = '<p class="hint">No photos on the box yet.</p>'
+    else:
+        body = "".join(
+            f'<a class="card" href="/photos/{quote(n, safe="")}">{html.escape(n)}'
+            f'<small>{c} photo{"" if c == 1 else "s"}</small></a>' for n, c in nights)
+    return page("Mothbox photos", f'<p><a href="/">&larr; Home</a></p><h1>Photos</h1>{body}')
+
+
+def grid_page(night, items):
+    n = quote(night, safe="")
+    cells = "".join(
+        f'<a class="th" href="/photos/{n}/{quote(p["name"], safe="")}">'
+        f'<img loading="lazy" width="200" height="150" alt="" src="/img/thumb/{n}/{quote(p["name"], safe="")}">'
+        f'<span>{html.escape(photo_browser.caption(p["name"]))}</span></a>' for p in items)
+    count = f'{len(items)} photo{"" if len(items) == 1 else "s"}, newest first'
+    return page(f"Photos {night}", f"""
+<p><a href="/photos">&larr; All nights</a></p>
+<h1>{html.escape(night)}</h1><p class="hint">{count}. Tap a photo to see it or download it.</p>
+<div class="grid">{cells}</div>""")
+
+
+def viewer_page(night, p):
+    n, f = quote(night, safe=""), quote(p["name"], safe="")
+    return page(p["name"], f"""
+<p><a href="/photos/{n}">&larr; {html.escape(night)}</a></p>
+<h1 class="small">{html.escape(photo_browser.caption(p["name"]))}</h1>
+<a href="/img/full/{n}/{f}"><img class="big" alt="{html.escape(p["name"])}" src="/img/view/{n}/{f}"></a>
+<a class="card" href="/img/download/{n}/{f}" download="{html.escape(p["name"])}">Download full size
+  <small>{html.escape(p["name"])} &middot; {photo_browser.format_size(p["size"])}</small></a>
+<p class="hint"><a href="/img/full/{n}/{f}">Open the full-size photo in the browser</a> (large: it may take a while on a phone).</p>""")
+
+
+def _when(epoch):
+    return time.strftime("%d %b %H:%M", time.localtime(epoch))
+
+
+def logs_page(files, now):
+    if not files:
+        body = '<p class="hint">No log files yet.</p>'
+    else:
+        body = "".join(
+            f'<a class="card" href="/logs/{quote(f["name"], safe="")}">{html.escape(f["name"])}'
+            f'<small>{photo_browser.format_size(f["size"])} &middot; last written {_when(f["mtime"])}</small></a>' for f in files)
+    return page("Mothbox logs", f'<p><a href="/">&larr; Home</a></p><h1>Logs</h1>{body}')
+
+
+def log_page(item, t, more_kb):
+    n = quote(item["name"], safe="")
+    if t["cut"]:
+        note = (f'Showing the last {photo_browser.format_size(t["shown"])} of {photo_browser.format_size(t["total"])}. ')
+        if more_kb:
+            note += f'<a href="/logs/{n}?kb={more_kb}">Show earlier lines</a> or '
+        note += "download the whole file."
+    else:
+        note = f'The whole file ({photo_browser.format_size(t["total"])}).'
+    text = html.escape(t["text"]) if t["text"] else "(empty)"
+    return page(item["name"], f"""
+<p><a href="/logs">&larr; All logs</a></p>
+<h1 class="small">{html.escape(item["name"])}</h1>
+<p class="hint">{note} Newest lines are at the bottom.</p>
+<a class="card" href="/logs/{n}/download" download="{html.escape(item["name"])}">Download</a>
+<pre class="log">{text}</pre>
+<p id="end"><a href="/logs/{n}">Refresh</a> &middot; <a href="/logs">All logs</a></p>
+<script>if(!location.hash)document.getElementById("end").scrollIntoView();</script>""")
 
 
 def login_page(next_path="/", message="", bad=True):
@@ -528,7 +609,9 @@ def session_cookie(token):
 
 def safe_next(path):
     """Only ever send people back to one of our own pages."""
-    return path if path in PAGES or path in ("/", "/pin", "/status") else "/"
+    if path in PAGES or path in ("/", "/pin", "/status"):
+        return path
+    return path if path.startswith(("/photos", "/logs")) and "//" not in path and "\\" not in path and ".." not in path else "/"
 
 
 # --------------------------------------------------------------------- server
@@ -543,7 +626,9 @@ def browser_of(user_agent):
     return (ua[:25] or "no-UA").replace(" ", "_")
 
 
-def make_handler(store, auth):
+def make_handler(store, auth, photos=None, logs=None):
+    logs = logs or log_browser.Logs(log_browser.LOG_DIR)
+    photos = photos or photo_browser.Photos(PHOTO_ROOTS, os.path.join(store.state, "thumbs"))
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
 
@@ -574,6 +659,69 @@ def make_handler(store, auth):
 
         def _html(self, code, body, headers=()):
             self._send(code, body, "text/html; charset=utf-8", headers)
+
+        def _send_file(self, path, ctype, cache=False, download=None):
+            """A big file (a full-size photo) in chunks, never read into memory whole."""
+            try:
+                f = open(path, "rb")
+            except OSError:
+                return self._send(404, "File missing on the box")
+            with f:
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+                self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
+                if download:
+                    self.send_header("Content-Disposition", 'attachment; filename="%s"' % download.replace('"', ""))
+                self.end_headers()
+                shutil.copyfileobj(f, self.wfile, 64 * 1024)
+
+        def _photo_route(self, path):
+            """/photos, /photos/<night>, /photos/<night>/<photo>, /img/<kind>/<night>/<photo>. True if handled."""
+            parts = path.strip("/").split("/")
+            if parts[0] == "photos" and len(parts) == 1:
+                self._html(200, nights_page(photos.nights()))
+            elif parts[0] == "photos" and len(parts) == 2:
+                items = photos.photos(parts[1])
+                self._html(200, grid_page(parts[1], items)) if items is not None else self._send(404, "No such night")
+            elif parts[0] == "photos" and len(parts) == 3:
+                p = photos.find(parts[1], parts[2])
+                self._html(200, viewer_page(parts[1], p)) if p else self._send(404, "No such photo")
+            elif parts[0] == "img" and len(parts) == 4:
+                kind, p = parts[1], photos.find(parts[2], parts[3])
+                if not p:
+                    return self._send(404, "No such photo")
+                if kind in photo_browser.SIZES:
+                    img = photos.image(p, kind)
+                    return self._send_file(img, "image/jpeg", cache=True) if img else self._send(404, "No preview for this photo")
+                if kind in ("full", "download"):
+                    ctype = mimetypes.guess_type(p["name"])[0] or "application/octet-stream"
+                    return self._send_file(p["path"], ctype, download=p["name"] if kind == "download" else None)
+                self._send(404, "Not found")
+            else:
+                return False
+            return True
+
+        def _log_route(self, path, query):
+            """/logs, /logs/<file> (?kb=N), /logs/<file>/download. False if the path is not one of those."""
+            parts = path.strip("/").split("/")
+            if parts[0] != "logs" or len(parts) > 3:
+                return False
+            if len(parts) == 1:
+                return self._html(200, logs_page(logs.files(), time.time()))
+            item = logs.find(parts[1])
+            if not item:
+                return self._send(404, "No such log")
+            if len(parts) == 3:
+                if parts[2] != "download":
+                    return False
+                return self._send_file(item["path"], "text/plain; charset=utf-8", download=item["name"])
+            try:
+                kb = int((parse_qs(query).get("kb") or [log_browser.DEFAULT_KB])[0])
+            except ValueError:
+                kb = log_browser.DEFAULT_KB
+            t = logs.tail(item, kb)
+            self._html(200, log_page(item, t, logs.more_kb(t["kb"])))
 
         def _redirect(self, where, headers=()):
             self._send(303, b"", headers=(("Location", where), *headers))
@@ -650,12 +798,16 @@ def make_handler(store, auth):
                     nxt = safe_next(unquote((parse_qs(query).get("next") or ["/"])[0]))
                     return self._html(200, login_page(nxt))
                 if not self._authed():
-                    if path in PAGES or path in ROUTES and path != "/status.json":
+                    if path in PAGES or path in ROUTES and path != "/status.json" or path.startswith(("/photos", "/logs")):
                         return self._redirect("/login?next=" + quote(path if path != "/index.html" else "/"))
                     return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
                 route = ROUTES.get(path)
                 if route:
                     route(self, pin_on)
+                elif (path.startswith("/photos") or path.startswith("/img/")) and self._photo_route(path) is not False:
+                    pass
+                elif path.startswith("/logs") and self._log_route(path, query) is not False:
+                    pass
                 elif path in PAGES:
                     fname, ctype = PAGES[path]
                     self._send(200, store.read(fname), ctype)
@@ -767,8 +919,8 @@ def _box_name(store):
         return ""
 
 
-def make_server(store, port, host="0.0.0.0", auth=None):
-    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store)))
+def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None):
+    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs))
 
 
 def main():
