@@ -68,7 +68,14 @@ REG_CHARGE_VOLTS = 4
 
 # Thresholds (volts, read with charging OFF)
 NO_CELL_V = 0.5                 # unplugged read 0.0017 V
-LOW_V = 2.7                     # healthy cells read ~2.95-3.3 V
+# CLOCK BATTERY LOW, by kind of cell. A rechargeable cell is charged to 3.0 V
+# at most, and new ones arrive part-charged: a new Pro read 2.644 V on its
+# first boot, climbed while charging, and kept the clock through an unplugged
+# test (Dec 2026) -- 2.7 V flagged every new box. A regular CR2032 sits near
+# 3 V most of its life and drops off fast at the end, so it keeps 2.7 V, as
+# does a box whose settings don't say which cell it has.
+LOW_V_RECHARGEABLE = 2.5
+LOW_V_REGULAR = 2.7
 # A rechargeable cell charged here sits at or below 3.0 V. A reading this far
 # above it is a fresh regular cell -- don't charge, say so.
 LOOKS_REGULAR_V = 3.15
@@ -127,6 +134,11 @@ def want_charging(kind, cell_v):
     return CHARGE_UV
 
 
+def low_v(kind):
+    """Below this the cell gets CLOCK BATTERY LOW."""
+    return LOW_V_RECHARGEABLE if kind == RECHARGEABLE else LOW_V_REGULAR
+
+
 def alerts_for(kind, cell_v, setting_error, wanted_uv, actual_uv):
     """Display alerts for one check, most important first."""
     alerts = []
@@ -135,7 +147,7 @@ def alerts_for(kind, cell_v, setting_error, wanted_uv, actual_uv):
     if cell_v is not None:
         if cell_v < NO_CELL_V:
             alerts.append(ALERT_NO_CELL)
-        elif cell_v < LOW_V:
+        elif cell_v < low_v(kind):
             alerts.append(ALERT_LOW)
         elif kind == RECHARGEABLE and cell_v > LOOKS_REGULAR_V:
             alerts.append(ALERT_LOOKS_REGULAR)
