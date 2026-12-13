@@ -1326,6 +1326,7 @@ human_lens_position = camera_settings.get("LensPosition", None)
 
 calib_exposure      = float(read_control(AF_EXPOSURE_PATH, "exposuretime", 500))
 human_exposure = camera_settings["ExposureTime"]
+human_gain = camera_settings.get("AnalogueGain", None)
 
 calib_gain          = float(read_control(AF_GAIN_PATH, "autogain", 1.0))
 
@@ -1436,6 +1437,8 @@ if AutoCalibration:
 else:
     calib_lens_position = human_lens_position
     calib_exposure = human_exposure
+    if human_gain is not None:      # use the CSV gain, not the stale autogain.txt value
+        calib_gain = float(human_gain)
 
 
 #remove settings that aren't actually in picamera2
