@@ -66,6 +66,7 @@ sys.path.insert(0, PARENT)
 sys.path.insert(0, HERE)
 import log_browser
 import photo_browser
+import take_test_photo
 
 try:
     import mothbox_paths
@@ -418,11 +419,12 @@ def home_page(name="", pin_on=False):
   <small>Mode, schedule, power, storage, last photo, network</small></a>
 <a class="card" href="/photos">Photos
   <small>Browse the nights, see thumbnails, download full-size photos</small></a>
+<a class="card" href="/testphoto">Test photo
+  <small>Take a photo now to check the view, focus and lights (Debug mode)</small></a>
 <a class="card" href="/logs">Logs
   <small>Read the box's log files on the phone, or download them</small></a>
 <a class="card" href="/pin">Web app PIN<small>{pin_line}</small></a>
 {signout}
-<p class="soon">Coming later: test photo.</p>
 <p class="net">{net}</p>""")
 
 
@@ -487,6 +489,49 @@ def logs_page(files, now):
             f'<a class="card" href="/logs/{quote(f["name"], safe="")}">{html.escape(f["name"])}'
             f'<small>{photo_browser.format_size(f["size"])} &middot; last written {_when(f["mtime"])}</small></a>' for f in files)
     return page("Mothbox logs", f'<p><a href="/">&larr; Home</a></p><h1>Logs</h1>{body}')
+
+
+def testphoto_page(st, found, available, why):
+    """
+    st: TestPhoto.status(); found: [(night, photo item)] for the files it saved that are in the photo list;
+    available/why: TestPhoto.availability(). No JavaScript: a running job just refreshes the page.
+    """
+    state = st["state"]
+    button = lambda label: f'<form method="post" action="/testphoto"><button class="go">{label}</button></form>'
+    if available:
+        again = lambda label: button(label)
+    else:
+        again = lambda label: f'<p class="msg bad">{html.escape(why)}</p>'
+    head = ""
+    if state == "running":
+        head = '<meta http-equiv="refresh" content="3">'
+        body = (f'<p class="msg good">Taking a photo&hellip; {int(st["elapsed"])} s. The Mothbeams come on first, then the camera may set itself up '
+                f'(the first photo after the box starts can take a few minutes). This page updates by itself.</p>')
+    elif state == "done" and found:
+        night, p = found[0]
+        n, f = quote(night, safe=""), quote(p["name"], safe="")
+        more = "".join(
+            f'<a href="/photos/{quote(nt, safe="")}/{quote(q["name"], safe="")}">{html.escape(photo_browser.caption(q["name"]))}</a> '
+            for nt, q in found[1:])
+        body = (f'<a href="/photos/{n}/{f}"><img class="big" alt="test photo" src="/img/view/{n}/{f}"></a>'
+                f'<p class="hint">{html.escape(photo_browser.caption(p["name"]))} &middot; {photo_browser.format_size(p["size"])}. '
+                f'Saved with the other photos of {html.escape(night)}. <a href="/photos/{n}/{f}">Open it to see or download the full size.</a></p>'
+                + (f'<p class="hint">The rest of the HDR set: {more}</p>' if more else "")
+                + again("Take another"))
+    elif state == "done":
+        body = ('<p class="msg good">The photo was taken, but it is not in the photo list yet. '
+                '<a href="/photos">Look in Photos.</a></p>' + again("Take another"))
+    elif state == "failed":
+        tail = ("<pre class=\"log\">" + html.escape("\n".join(st.get("output") or [])) + "</pre>") if st.get("output") else ""
+        body = (f'<p class="msg bad">{html.escape(st["message"])}</p>{tail}'
+                '<p class="hint"><a href="/logs/TestPhoto_log.txt">The whole log of this test</a></p>' + again("Try again"))
+    elif available:
+        body = ('<p class="hint">Takes a photo now, exactly like a scheduled one, and saves it with the others. '
+                '<b>The Mothbeams (UV) come on a few seconds before the photo, and the flash fires</b>: do not look into the box. '
+                'They are switched off again afterwards.</p>' + button("Take a test photo"))
+    else:
+        body = f'<p class="msg bad">{html.escape(why)}</p>'
+    return page("Test photo", f'<p><a href="/">&larr; Home</a></p><h1>Test photo</h1>{body}', head=head)
 
 
 def log_page(item, t, more_kb):
@@ -611,7 +656,7 @@ def session_cookie(token):
 
 def safe_next(path):
     """Only ever send people back to one of our own pages."""
-    if path in PAGES or path in ("/", "/pin", "/status"):
+    if path in PAGES or path in ("/", "/pin", "/status", "/testphoto"):
         return path
     return path if path.startswith(("/photos", "/logs")) and "//" not in path and "\\" not in path and ".." not in path else "/"
 
@@ -628,8 +673,9 @@ def browser_of(user_agent):
     return (ua[:25] or "no-UA").replace(" ", "_")
 
 
-def make_handler(store, auth, photos=None, logs=None):
+def make_handler(store, auth, photos=None, logs=None, testphoto=None):
     logs = logs or log_browser.Logs(log_browser.LOG_DIR)
+    testphoto = testphoto or take_test_photo.TestPhoto()
     photos = photos or photo_browser.Photos(PHOTO_ROOTS, os.path.join(store.state, "thumbs"))
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
@@ -776,6 +822,17 @@ def make_handler(store, auth, photos=None, logs=None):
         def _status(self, pin_on):
             self._html(200, status_page(self._gather()))
 
+        def _testphoto(self, pin_on):
+            st = testphoto.status()
+            found = []
+            for p in st.get("paths", []) if st["state"] == "done" else []:
+                night = os.path.basename(os.path.dirname(p))
+                item = photos.find(night, os.path.basename(p))
+                if item:
+                    found.append((night, item))
+            available, why = testphoto.availability()
+            self._html(200, testphoto_page(st, found, available, why))
+
         def _status_json(self, pin_on):
             self._send(200, json.dumps(self._gather(), indent=1), "application/json; charset=utf-8")
 
@@ -825,8 +882,17 @@ def make_handler(store, auth, photos=None, logs=None):
         # ---- POST: sign in / out, change PIN
         def do_POST(self):
             path = self.path.split("?", 1)[0]
-            if path not in ("/login", "/logout", "/pin"):
+            if path not in ("/login", "/logout", "/pin", "/testphoto"):
                 return self._send(404, "Not found")
+            if path == "/testphoto":                      # the button: no form fields, but the same sign-in as everything else
+                try:
+                    if not self._authed():
+                        return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
+                except OSError as e:
+                    return self._send(500, f"Cannot read the settings file: {e}")
+                ok, msg = testphoto.start()
+                print(f"[web_config] test photo: {msg}", flush=True)
+                return self._redirect("/testphoto")
             form = self._form()
             if form is None:
                 return self._send(400, "Bad form")
@@ -905,7 +971,7 @@ def make_handler(store, auth, photos=None, logs=None):
             self._send(200, "Saved")
 
     ROUTES = {"/": Handler._home, "/index.html": Handler._home, "/pin": Handler._pin,
-              "/status": Handler._status, "/status.json": Handler._status_json}
+              "/status": Handler._status, "/status.json": Handler._status_json, "/testphoto": Handler._testphoto}
     return Handler
 
 
@@ -921,8 +987,8 @@ def _box_name(store):
         return ""
 
 
-def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None):
-    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs))
+def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None, testphoto=None):
+    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs, testphoto))
 
 
 def main():

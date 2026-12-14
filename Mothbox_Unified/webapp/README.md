@@ -176,8 +176,9 @@ and the small hooks listed below.
 | `webapp/box_status.py` | the Status page's data: the e-ink screen's facts (same files, same `display_render` formatting) plus uptime, CPU temperature, last photo; slow reads cached |
 | `webapp/photo_browser.py` | the Photos pages' data: nights from `photos/` and `photos_backedup/`, cached thumbnails (200 px) and previews (1600 px) in `/var/lib/mothbox/state/thumbs/` |
 | `webapp/log_browser.py` | the Logs pages' data: lists `/home/pi/Desktop/Mothbox/logs/` (whatever files are there) and reads only the end of one (default 100 KB, "show earlier" up to 3.2 MB); whole files are downloaded in chunks. Logs are not scrubbed, so the PIN is what protects them |
+| `webapp/take_test_photo.py` | the Test photo page's job: runs the normal `TakePhoto.py` as its own process, **Debug mode only**, one at a time; see "Test photo" below |
 | `webapp/setup_hotspot.sh` | one-time image setup: per-box hotspot name, hotspot DNS for the captive portal |
-| `webapp/tests/` | `test_web_config.py`, `test_box_status.py`, `test_photo_browser.py`, `test_log_browser.py` (run each with `python3 webapp/tests/<name>.py`) |
+| `webapp/tests/` | `test_web_config.py`, `test_box_status.py`, `test_photo_browser.py`, `test_log_browser.py`, `test_take_test_photo.py` (run each with `python3 webapp/tests/<name>.py`) |
 | `net_info.py` | finds the box's addresses (display footer, home page); names the hotspot after the box; `--watch` refreshes the display when the address changes. Tested by `tests/test_net_info.py` |
 | `Scheduler.py` | `start_web_config()`, `wait_for_address()` before the boot display |
 | `UpdateDisplay.py`, `display_render.py` | footer text |
@@ -185,6 +186,39 @@ and the small hooks listed below.
 
 Logs: `/home/pi/Desktop/Mothbox/logs/web_config_log.txt`. By hand on a dev machine:
 `python3 webapp/web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate`.
+
+## Test photo (decision, Dec 2026)
+
+The Test photo page takes one photo with the normal `TakePhoto.py` and shows it, with a link to the full size in
+the Photos pages. **`TakePhoto.py` is not changed.** That works because the page is **Debug mode only**:
+
+- In Debug, cron is off (`DebugMode.py`), so nothing else starts `TakePhoto.py`, and the session state `debug`
+  is already accepted by it. Its own single-instance lock is the second safety net. Party mode writes the same
+  session state but loops the lights, so the page checks `mode.txt` (must be `DEBUG`), not just the state. In every
+  other mode the page explains that and shows no button.
+- **The lights come on first (found on a real box, Dec 2026).** Run alone from the dark Debug state, `TakePhoto.py`
+  switches the 12 V rail, the UV and the flash on from cold while the camera starts, and the Pi lost power about
+  a second later (SSH dropped at "!!! Autofocusing !!!", or at the first pseudo-global step, right where the rail
+  is switched on). Powered by a TalentCell 12 V battery (PB120B1); Active sessions on the same battery are fine.
+  Tested by hand: `Attract_On.py`, wait 3 s, `TakePhoto.py` worked; `TakePhoto.py` alone failed, and so did
+  raising only the rail first (`Flash_On.py`, 1 s, `Flash_Off.py`). So the job runs `Attract_On.py`, waits
+  `PRIME_WAIT_S` (3 s), and only then starts `TakePhoto.py`: the state an Active session is in when its photos
+  happen (cron's `Attract_On.py` runs first). The cause is not proven (a start-up surge tripping the battery's
+  protection is the guess), so if a different supply still browns out, the fix belongs in `mothbox_hw.py`
+  (switch the rail, UV and flash on one after another, before the camera opens).
+- `TakePhoto.py` skips a photo that is "not due" (`photo_interval` above 1 and a recent `last_photo_time.txt`).
+  The page sets that stamp to 0 for the run and **puts it back afterwards** (or removes it if there was none).
+- `TakePhoto.py` leaves the Mothbeams (UV) on after a photo (it turns only the flash off). Debug mode keeps the
+  lights dark, so `Attract_Off.py` and `Flash_Off.py` run when the job ends, whatever the outcome.
+- A photo can take minutes (the first one after boot calibrates the camera, and the script restarts itself), so the
+  button starts a job and the page refreshes every 3 s (no JavaScript, so it also works in a phone's sign-in sheet).
+  The job is stopped after 300 s. Its output is kept in `logs/TestPhoto_log.txt` (visible in the Logs pages).
+- The result is the image files that appeared in `photos/`. `TakePhoto.py` exits quietly when it skips a photo
+  (no space, camera busy), so no new file means a failure, shown with the reason or the end of the log.
+
+Not done on purpose: test photos in HI POWER between windows or while Active. They would need `TakePhoto.py`
+and `session.py` changes (the `--test` flag tried on the branch `notworking-takephoto-screen`).
+If setting the stamp to 0 ever proves unreliable on a real box, the fallback is a one-line change in `TakePhoto.py`.
 
 ## Hotspot name per box, and the phone's "no internet" check
 
@@ -266,10 +300,11 @@ worked and Firefox hung; whether this permission is the cause there was still be
 7. Open **Box status**: it should match the e-ink screen (mode, next wake, battery, storage, alerts). Unplug the camera and wait for the refresh: a red CAMERA DISCONNECTED bar appears.
 8. Open **Photos**: nights are listed newest first; open one, thumbnails appear as you scroll; tap one for the preview, then **Download full size** and check the file arrives on the phone.
 9. Open **Logs**: the files are listed, most recently written first; open `Scheduler_log.txt` (newest lines at the bottom), use **Show earlier lines**, and **Download** one to the phone.
-10. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
+10. In **Debug mode** open **Test photo**, read the warning and press the button. The UV should come on a few seconds first, then the flash fires, and everything goes off again, the page shows the photo, and **Open it to see or download the full size** works. Press the button twice quickly: the second press must not start another. Right after boot the first photo calibrates, so note how long it takes. With `photo_interval` above 1 and a photo taken a moment ago it must still take the photo, and `last_photo_time.txt` must have its old value afterwards. In Active, HI POWER or Party the page must say it only works in Debug mode.
+11. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
 
 ## Later
 
-Test photo from the camera (fits the stdlib server: a route plus a handler in `make_handler`'s `ROUTES`; Flask was considered again and still not needed), QR code on the e-ink display (the open hotspot name
+Test photo outside Debug mode (see above), QR code on the e-ink display (the open hotspot name
 and address are fixed, so a QR code can carry both), optional `wifi_priority` setting,
 a password on the hotspot itself (the `accesspopup` script removes it by design).
