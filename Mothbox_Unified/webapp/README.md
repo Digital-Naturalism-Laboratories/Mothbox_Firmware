@@ -206,8 +206,21 @@ the Photos pages. **`TakePhoto.py` is not changed.** That works because the page
   happen (cron's `Attract_On.py` runs first). The cause is not proven (a start-up surge tripping the battery's
   protection is the guess), so if a different supply still browns out, the fix belongs in `mothbox_hw.py`
   (switch the rail, UV and flash on one after another, before the camera opens).
+- **Priming does not remove the risk, it only moves it (later finding).** Repeating the hand test, `Attract_On.py`
+  alone (camera idle) browned the Pi out in 2 of 3 runs, before it printed "Attract Lights On", and in the third run
+  everything worked. So the intermittent power cut comes from switching the lights on (`attract_on()` raises the
+  12 V rail, then drives all five UV channels in one `pinctrl` call), not from the camera. Active sessions use the
+  same call at their start. Not fixed here (it is shared hardware code): candidates are a staged switch-on in
+  `mothbox_hw.attract_on()` (rail first, then the channels one at a time with short pauses) and a supply with more
+  headroom for the start-up surge. To compare, repeat each variant several times (every failure is a reboot).
 - `TakePhoto.py` skips a photo that is "not due" (`photo_interval` above 1 and a recent `last_photo_time.txt`).
   The page sets that stamp to 0 for the run and **puts it back afterwards** (or removes it if there was none).
+- **Every test photo re-calibrates** (focus and exposure), so users can adjust the box or target in the field and check
+  again. The page writes `lastcalibration=0` to `lastcalibration.txt` before launching `TakePhoto.py`, which then sees
+  a calibration as overdue. It is written as 0, not deleted, because `TakePhoto.py` falls back to the old copy on the
+  boot partition when the state file is missing. If `TakePhoto.py` calibrated, its fresh time is kept; otherwise the old
+  value is put back. If `AutoCalibration` is 0 in `camera_settings.csv` the file is not touched, and the page says the
+  saved focus is kept.
 - `TakePhoto.py` leaves the Mothbeams (UV) on after a photo (it turns only the flash off). Debug mode keeps the
   lights dark, so `Attract_Off.py` and `Flash_Off.py` run when the job ends, whatever the outcome.
 - A photo can take minutes (the first one after boot calibrates the camera, and the script restarts itself), so the
@@ -300,7 +313,7 @@ worked and Firefox hung; whether this permission is the cause there was still be
 7. Open **Box status**: it should match the e-ink screen (mode, next wake, battery, storage, alerts). Unplug the camera and wait for the refresh: a red CAMERA DISCONNECTED bar appears.
 8. Open **Photos**: nights are listed newest first; open one, thumbnails appear as you scroll; tap one for the preview, then **Download full size** and check the file arrives on the phone.
 9. Open **Logs**: the files are listed, most recently written first; open `Scheduler_log.txt` (newest lines at the bottom), use **Show earlier lines**, and **Download** one to the phone.
-10. In **Debug mode** open **Test photo**, read the warning and press the button. The UV should come on a few seconds first, then the flash fires, and everything goes off again, the page shows the photo, and **Open it to see or download the full size** works. Press the button twice quickly: the second press must not start another. Right after boot the first photo calibrates, so note how long it takes. With `photo_interval` above 1 and a photo taken a moment ago it must still take the photo, and `last_photo_time.txt` must have its old value afterwards. In Active, HI POWER or Party the page must say it only works in Debug mode.
+10. In **Debug mode** open **Test photo**, read the warning and press the button. The UV should come on a few seconds first, then the flash fires, and everything goes off again, the page shows the photo, and **Open it to see or download the full size** works. Press the button twice quickly: the second press must not start another. Every test photo re-focuses first, so note how long it takes; with `AutoCalibration` set to 0 in the camera settings it must skip that and the page must say so. With `photo_interval` above 1 and a photo taken a moment ago it must still take the photo, and `last_photo_time.txt` must have its old value afterwards. In Active, HI POWER or Party the page must say it only works in Debug mode.
 11. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
 
 ## Later

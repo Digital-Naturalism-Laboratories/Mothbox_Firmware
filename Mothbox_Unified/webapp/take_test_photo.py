@@ -16,6 +16,12 @@ What TakePhoto does NOT do for a hand-launched run, and this module does instead
     Attract_On.py, 3 s, TakePhoto.py worked; TakePhoto.py alone, or after only a flash-and-rail-up, died.
   * "photo not due": with photo_interval above 1 it skips a photo taken too soon after the last one.
     The stamp (last_photo_time.txt) is set to 0 for the run and put back afterwards.
+  * calibration: a test photo is for adjusting the set-up in the field, so it should always re-focus and
+    re-measure the light. TakePhoto calibrates when AutoCalibration is on AND the last calibration is older
+    than AutoCalibrationPeriod, so lastcalibration.txt is set to 0 for the run. If the user turned
+    AutoCalibration off in camera_settings.csv nothing is touched and TakePhoto skips it as usual. When
+    TakePhoto calibrates it stamps the new time itself and that stays; if it never got that far (the photo
+    failed) the old value is put back, so a failed test does not change when the next scheduled calibration is due.
   * lights: it turns the Mothbeams (UV) on but only the flash off. Debug keeps everything dark, so
     Attract_Off.py and Flash_Off.py run when the photo is over, whatever the outcome.
 
@@ -24,8 +30,10 @@ looking at the page. State lives in memory (a restart of the web app forgets it)
 
     TestPhoto().availability() -> (ok, message)       can a photo be taken right now?
     TestPhoto().start()        -> (started?, message)
-    TestPhoto().status()       -> {"state": "idle" | "running" | "done" | "failed", ...}
+    TestPhoto().will_recalibrate() -> bool           will this photo re-focus first? (False when AutoCalibration is off)
+    TestPhoto().status()       -> {"state": "idle" | "running" | "done" | "failed", "phase": "lights" | "camera" (while running), ...}
 """
+import csv
 import os
 import re
 import signal
@@ -48,6 +56,7 @@ PRIME_WAIT_S = 3             # how long the Mothbeams burn before the camera scr
 TIMEOUT_S = 300            # TakePhoto's own watchdog gives up at 150 s, and a calibration restarts it once
 TAIL_LINES = 12
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp")
+CALIBRATION_DUE = "lastcalibration=0\n"      # TakePhoto: "never calibrated", so a calibration is due
 SAVED = re.compile(r"^Image saved to (.+?)\s*$", re.M)           # what TakePhoto prints per file
 REASONS = (                                                      # (text in the log, what to tell the person)
     ("previous photo is still in progress", "The camera is busy with another photo. Wait a minute and try again."),
@@ -97,6 +106,26 @@ def _default_prime(script_dir=MOTHBOX, wait_s=PRIME_WAIT_S):
     time.sleep(wait_s)
 
 
+def _default_camera_csv():
+    try:
+        import mothbox_paths
+        return str(mothbox_paths.CAMERA_CSV)
+    except Exception:
+        return "/boot/firmware/mothbox_custom/camera_settings.csv"
+
+
+def _auto_calibration_on(camera_csv):
+    """Is AutoCalibration on in camera_settings.csv? Missing file or row = on (TakePhoto's own default)."""
+    try:
+        with open(camera_csv, newline="", encoding="utf-8-sig") as f:
+            for row in csv.reader(f):
+                if row and row[0].strip() == "AutoCalibration":
+                    return (row[1].strip().lower() if len(row) > 1 else "") not in ("0", "false", "no", "off", "")
+    except OSError:
+        pass
+    return True
+
+
 def _default_running():
     """Is any TakePhoto.py running (by anyone)?"""
     try:
@@ -126,7 +155,8 @@ class TestPhoto:
     __test__ = False                    # not a pytest class
 
     def __init__(self, script=TAKEPHOTO, log_path=LOG_PATH, allowed=None, popen=subprocess.Popen, clock=time.time,
-                 timeout_s=TIMEOUT_S, stamp_path=None, lights_off=None, photo_roots=PHOTO_ROOTS, running=None, prime=None):
+                 timeout_s=TIMEOUT_S, stamp_path=None, lights_off=None, photo_roots=PHOTO_ROOTS, running=None, prime=None,
+                 calibration_path=None, camera_csv=None):
         self.script, self.log_path = script, log_path
         self.allowed = allowed or _default_allowed
         self.popen, self.clock, self.timeout_s = popen, clock, timeout_s
@@ -135,6 +165,8 @@ class TestPhoto:
         self.photo_roots = photo_roots
         self.running = running or _default_running
         self.prime = prime or _default_prime
+        self.calibration_path = calibration_path or os.path.join(_state_dir(), "lastcalibration.txt")
+        self.camera_csv = camera_csv or _default_camera_csv()
         self._job = None
         self._lock = threading.Lock()
 
@@ -142,6 +174,9 @@ class TestPhoto:
     def availability(self):
         ok, msg = self.allowed()
         return bool(ok), msg or ""
+
+    def will_recalibrate(self):
+        return _auto_calibration_on(self.camera_csv)
 
     # ---- start
     def start(self):
@@ -153,7 +188,7 @@ class TestPhoto:
                 return False, msg
             if self.running():
                 return False, "The camera is busy with another photo. Wait a minute and try again."
-            job = dict(state="running", started=self.clock(), message="", output=[], paths=[])
+            job = dict(state="running", phase="lights", started=self.clock(), message="", output=[], paths=[])
             job["before"] = _list_photos(self.photo_roots)       # what was there already (the fallback for finding the new photo)
             self._job = job
             threading.Thread(target=self._run, args=(job,), daemon=True).start()
@@ -166,7 +201,7 @@ class TestPhoto:
             if job is None:
                 return dict(state="idle")
             end = job.get("finished") or self.clock()
-            return {k: v for k, v in dict(job, elapsed=end - job["started"]).items() if k not in ("proc", "stamp", "before")}
+            return {k: v for k, v in dict(job, elapsed=end - job["started"]).items() if k not in ("proc", "stamp", "before", "calibration")}
 
     # ---- the worker: owns the job from the first light to the last clean-up
     def _run(self, job):
@@ -177,8 +212,11 @@ class TestPhoto:
             except Exception as e:
                 error = f"Could not switch the lights on, so no photo was taken: {e}"
             if error is None:
+                job["phase"] = "camera"
                 try:
                     job["stamp"] = self._backdate_stamp()
+                    if self.will_recalibrate():
+                        job["calibration"] = self._set_file(self.calibration_path, CALIBRATION_DUE)
                     os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
                     with open(self.log_path, "w") as log:
                         proc = self.popen([sys.executable, self.script], stdout=log, stderr=subprocess.STDOUT,
@@ -204,6 +242,10 @@ class TestPhoto:
                 self._restore_stamp(job.get("stamp"))
             except Exception as e:
                 print(f"[take_test_photo] could not restore last_photo_time: {e}", flush=True)
+            try:
+                self._restore_file(self.calibration_path, job.get("calibration"), only_if=CALIBRATION_DUE)
+            except Exception as e:
+                print(f"[take_test_photo] could not restore lastcalibration: {e}", flush=True)
             with self._lock:
                 if error:
                     job.update(state="failed", finished=self.clock(), message=error, output=self._tail(self._read_log()) if proc else [])
@@ -236,38 +278,53 @@ class TestPhoto:
     def _tail(text):
         return [l for l in text.splitlines() if l.strip()][-TAIL_LINES:]
 
-    def _backdate_stamp(self):
-        """Make the photo 'due' for TakePhoto (see the top). Returns what to put back: ("text", s) or ("absent", None)."""
+    def _set_file(self, path, text):
+        """Replace a small state file atomically. Returns what to put back: ("text", old) or ("absent", None)."""
         try:
-            with open(self.stamp_path) as f:
+            with open(path) as f:
                 before = ("text", f.read())
         except OSError:
             before = ("absent", None)
-        os.makedirs(os.path.dirname(self.stamp_path), exist_ok=True)
-        tmp = self.stamp_path + ".tmp"
-        with open(tmp, "w") as f:
-            f.write("0")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.stamp_path)
+        self._write(path, text)
         return before
 
-    def _restore_stamp(self, before):
-        if not before:
-            return
-        kind, text = before
-        if kind == "absent":
-            try:
-                os.remove(self.stamp_path)
-            except FileNotFoundError:
-                pass
-            return
-        tmp = self.stamp_path + ".tmp"
+    @staticmethod
+    def _write(path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
         with open(tmp, "w") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, self.stamp_path)
+        os.replace(tmp, path)
+
+    def _restore_file(self, path, before, only_if=None):
+        """Put a file back as `before` says. With only_if, only when the file still holds exactly that
+        (i.e. nobody has written a newer value since: TakePhoto's own fresh stamp is kept)."""
+        if not before:
+            return
+        if only_if is not None:
+            try:
+                with open(path) as f:
+                    if f.read() != only_if:
+                        return
+            except OSError:
+                return
+        kind, text = before
+        if kind == "absent":
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+        else:
+            self._write(path, text)
+
+    def _backdate_stamp(self):
+        """Make the photo 'due' for TakePhoto (see the top). Returns what to put back."""
+        return self._set_file(self.stamp_path, "0")
+
+    def _restore_stamp(self, before):
+        self._restore_file(self.stamp_path, before)
 
     @staticmethod
     def _stop(proc):

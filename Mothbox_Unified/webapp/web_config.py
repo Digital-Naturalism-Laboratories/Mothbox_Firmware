@@ -386,6 +386,7 @@ STYLE = """
  a.th img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;background:#ddd}a.th span{display:block;padding:.25rem}
  pre.log{white-space:pre-wrap;word-break:break-word;font:.72rem/1.35 ui-monospace,monospace;background:#fff;padding:.6rem;border-radius:.4rem;box-shadow:0 1px 3px #0003}
  img.big{width:100%;height:auto;border-radius:.4rem;background:#ddd}h1.small{font-size:1.1rem}
+ ol.steps{padding-left:1.4rem}ol.steps li{margin:.5rem 0}ol.steps li.done{color:#666}ol.steps li.now{font-weight:bold}
  .soon,.net,.hint{color:#666;font-size:.9rem}.net{margin-top:1.6rem}
 """
 
@@ -420,7 +421,7 @@ def home_page(name="", pin_on=False):
 <a class="card" href="/photos">Photos
   <small>Browse the nights, see thumbnails, download full-size photos</small></a>
 <a class="card" href="/testphoto">Test photo
-  <small>Take a photo now to check the view, focus and lights (Debug mode)</small></a>
+  <small>Take a photo now to check the view and focus. Debug mode only; the UV lights switch on when you press the button</small></a>
 <a class="card" href="/logs">Logs
   <small>Read the box's log files on the phone, or download them</small></a>
 <a class="card" href="/pin">Web app PIN<small>{pin_line}</small></a>
@@ -491,7 +492,36 @@ def logs_page(files, now):
     return page("Mothbox logs", f'<p><a href="/">&larr; Home</a></p><h1>Logs</h1>{body}')
 
 
-def testphoto_page(st, found, available, why):
+TESTPHOTO_STEPS = (
+    "The Mothbeams (UV) switch on <b>at once</b>.",
+    "About 3 seconds later the camera starts and takes the photo, and the flash fires.",
+    "Everything switches off again, and the photo appears here with a link to the full-size version. "
+    "It is saved with the other photos, like a scheduled one.",
+)
+
+
+CALIBRATE_STEP = ("Before the photo the camera <b>re-focuses and re-measures the light</b>, every time, so you can adjust "
+                  "the box or the target and check again. This adds up to a minute or two.")
+NO_CALIBRATE_NOTE = ("Auto-calibration is turned off in the camera settings, so the camera keeps its saved focus and exposure.")
+
+
+def testphoto_steps(now=None, recalibrates=True):
+    """The numbered list of what happens. `now` = index of the step in progress (earlier ones are ticked); None = all plain."""
+    steps = list(TESTPHOTO_STEPS)
+    if recalibrates:
+        steps[1] = steps[1] + " " + CALIBRATE_STEP
+    items = []
+    for i, text in enumerate(steps):
+        mark, cls = ("", "")
+        if now is not None and i < now:
+            mark, cls = "&#10003; ", "done"
+        elif i == now:
+            mark, cls = "&#9654; ", "now"
+        items.append(f'<li class="{cls}">{mark}{text}</li>')
+    return '<ol class="steps">' + "".join(items) + "</ol>"
+
+
+def testphoto_page(st, found, available, why, recalibrates=True):
     """
     st: TestPhoto.status(); found: [(night, photo item)] for the files it saved that are in the photo list;
     available/why: TestPhoto.availability(). No JavaScript: a running job just refreshes the page.
@@ -505,8 +535,9 @@ def testphoto_page(st, found, available, why):
     head = ""
     if state == "running":
         head = '<meta http-equiv="refresh" content="3">'
-        body = (f'<p class="msg good">Taking a photo&hellip; {int(st["elapsed"])} s. The Mothbeams come on first, then the camera may set itself up '
-                f'(the first photo after the box starts can take a few minutes). This page updates by itself.</p>')
+        now = 0 if st.get("phase") == "lights" else 1
+        body = (f'<p class="msg good">Working&hellip; {int(st["elapsed"])} s. The lights are on: do not look into the box. '
+                f'This page updates by itself.</p>' + testphoto_steps(now, recalibrates))
     elif state == "done" and found:
         night, p = found[0]
         n, f = quote(night, safe=""), quote(p["name"], safe="")
@@ -517,6 +548,7 @@ def testphoto_page(st, found, available, why):
                 f'<p class="hint">{html.escape(photo_browser.caption(p["name"]))} &middot; {photo_browser.format_size(p["size"])}. '
                 f'Saved with the other photos of {html.escape(night)}. <a href="/photos/{n}/{f}">Open it to see or download the full size.</a></p>'
                 + (f'<p class="hint">The rest of the HDR set: {more}</p>' if more else "")
+                + '<p class="hint">The lights are off again.</p>'
                 + again("Take another"))
     elif state == "done":
         body = ('<p class="msg good">The photo was taken, but it is not in the photo list yet. '
@@ -524,11 +556,15 @@ def testphoto_page(st, found, available, why):
     elif state == "failed":
         tail = ("<pre class=\"log\">" + html.escape("\n".join(st.get("output") or [])) + "</pre>") if st.get("output") else ""
         body = (f'<p class="msg bad">{html.escape(st["message"])}</p>{tail}'
-                '<p class="hint"><a href="/logs/TestPhoto_log.txt">The whole log of this test</a></p>' + again("Try again"))
+                '<p class="hint">The lights have been switched off again. <a href="/logs/TestPhoto_log.txt">The whole log of this test</a></p>' + again("Try again"))
     elif available:
-        body = ('<p class="hint">Takes a photo now, exactly like a scheduled one, and saves it with the others. '
-                '<b>The Mothbeams (UV) come on a few seconds before the photo, and the flash fires</b>: do not look into the box. '
-                'They are switched off again afterwards.</p>' + button("Take a test photo"))
+        body = ('<p class="msg bad"><b>The lights switch on the moment you press the button.</b> The Mothbeams (UV) are bright '
+                'and the flash is brighter: keep your eyes and skin away from the box, and do not look into it.</p>'
+                '<p class="hint">Takes a photo now, exactly like a scheduled one, and saves it with the others. What happens:</p>'
+                + testphoto_steps(None, recalibrates)
+                + ("" if recalibrates else f'<p class="hint">{NO_CALIBRATE_NOTE}</p>') +
+                '<p class="hint">If the box ever restarts when the lights come on, this page stops answering until it is back: '
+                'reload it after a minute.</p>' + button("Take a test photo"))
     else:
         body = f'<p class="msg bad">{html.escape(why)}</p>'
     return page("Test photo", f'<p><a href="/">&larr; Home</a></p><h1>Test photo</h1>{body}', head=head)
@@ -675,7 +711,7 @@ def browser_of(user_agent):
 
 def make_handler(store, auth, photos=None, logs=None, testphoto=None):
     logs = logs or log_browser.Logs(log_browser.LOG_DIR)
-    testphoto = testphoto or take_test_photo.TestPhoto()
+    testphoto = testphoto or take_test_photo.TestPhoto(camera_csv=store.path("camera_settings.csv"))
     photos = photos or photo_browser.Photos(PHOTO_ROOTS, os.path.join(store.state, "thumbs"))
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
@@ -831,7 +867,7 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None):
                 if item:
                     found.append((night, item))
             available, why = testphoto.availability()
-            self._html(200, testphoto_page(st, found, available, why))
+            self._html(200, testphoto_page(st, found, available, why, testphoto.will_recalibrate()))
 
         def _status_json(self, pin_on):
             self._send(200, json.dumps(self._gather(), indent=1), "application/json; charset=utf-8")

@@ -59,7 +59,8 @@ lights_off_calls = []
 cam = take_test_photo.TestPhoto(script=fake_cam, log_path=os.path.join(ldir, "TestPhoto_log.txt"),
                                 allowed=lambda: (True, "") if debug_mode[0] else (False, "Test photos only work in Debug mode. This box is in Active mode."),
                                 stamp_path=os.path.join(state, "last_photo_time.txt"), lights_off=lambda: lights_off_calls.append(1),
-                                photo_roots=(pdir,), running=lambda: False, prime=lambda: None)
+                                photo_roots=(pdir,), running=lambda: False, prime=lambda: None,
+                                calibration_path=os.path.join(state, "lastcalibration.txt"), camera_csv=os.path.join(cust, "camera_settings.csv"))
 server = wc.make_server(wc.Store(cust, state), 0, host="127.0.0.1", photos=photo_browser.Photos([pdir], os.path.join(tmp, "thumbs")),
                         logs=log_browser.Logs(ldir), testphoto=cam)
 port = server.server_address[1]
@@ -143,13 +144,25 @@ def rawpost(path):
     body = r.read(); hd = {k.lower(): v for k, v in r.getheaders()}; c.close(); return r.status, body, hd
 check("home links to the test photo", "/testphoto" in req("GET", "/")[1], True)
 c, h = req("GET", "/testphoto")
-check("idle page has the button and warns about the UV and flash", (c, 'action="/testphoto"' in h, "Mothbeams (UV) come on" in h, "refresh" in h), (200, True, True, False))
+check("idle page has the button and warns first that the lights switch on at once", (c, 'action="/testphoto"' in h, "switch on the moment you press the button" in h, "refresh" in h), (200, True, True, False))
+check("..and describes what happens, step by step, with nothing ticked yet", (h.count("<li"), "&#10003;" in h, "&#9654;" in h, "first photo after the box starts also sets up the camera" in h), (3, False, False, False))
+check("..and says every test photo re-focuses", ("re-focuses and re-measures the light" in h, "Auto-calibration is turned off" in h), (True, False))
+check("..and says what to do if the box restarts", "restarts when the lights come on" in h, True)
+cam_csv_path = os.path.join(cust, "camera_settings.csv")
+saved_csv = open(cam_csv_path).read() if os.path.exists(cam_csv_path) else None
+open(cam_csv_path, "w").write("SETTING,VALUE,DETAILS\\nAutoCalibration,0,x\\n".replace("\\n", "\n"))
+c, h_off = req("GET", "/testphoto")
+check("with AutoCalibration off the page says the saved focus is kept, and does not promise a re-focus",
+      ("Auto-calibration is turned off" in h_off, "re-focuses and re-measures the light" in h_off), (True, False))
+if saved_csv is None: os.remove(cam_csv_path)
+else: open(cam_csv_path, "w").write(saved_csv)
 c, body, hd = rawget("/testphoto")
 check("GET alone never starts a photo", cam.status()["state"], "idle")
 code, _, hd = rawpost("/testphoto")
 check("the button starts it and returns to the page", (code, hd.get("location")), (303, "/testphoto"))
 c, h = req("GET", "/testphoto")
-check("while running the page refreshes itself and says so", (c, 'http-equiv="refresh"' in h, "Taking a photo" in h), (200, True, True))
+check("while running the page refreshes itself and says the lights are on", (c, 'http-equiv="refresh"' in h, "The lights are on" in h), (200, True, True))
+check("..and shows which step it is on (the camera step, since the lights are already on)", (h.count("&#10003;"), h.count("&#9654;"), 'class="now"' in h), (1, 1, True))
 check("a second press does not start another", rawpost("/testphoto")[0], 303)
 end = time.time() + 10
 while cam.status()["state"] == "running" and time.time() < end: time.sleep(0.1)

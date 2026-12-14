@@ -27,6 +27,12 @@ photos = os.path.join(tmp, "photos"); NIGHT = os.path.join(photos, "luna_2025-06
 stamp = os.path.join(tmp, "state", "last_photo_time.txt")
 seen = os.path.join(tmp, "stamp_seen.txt")                  # what the fake TakePhoto found in the stamp file
 log = os.path.join(tmp, "logs", "TestPhoto_log.txt")
+cal = os.path.join(tmp, "state", "lastcalibration.txt")               # what TakePhoto reads to decide whether a calibration is due
+cal_seen = os.path.join(tmp, "cal_seen.txt")
+cam_csv = os.path.join(tmp, "camera_settings.csv")
+def set_autocal(v):
+    open(cam_csv, "w").write(f"SETTING,VALUE,DETAILS\nAutoCalibration,{v},x\nAutoCalibrationPeriod,600,x\n")
+set_autocal(1)
 
 def script(name, body):
     p = os.path.join(tmp, name); open(p, "w").write(body); return p
@@ -34,6 +40,8 @@ def script(name, body):
 LOOK = f'''
 try: open({seen!r}, "w").write(open({stamp!r}).read())
 except OSError: open({seen!r}, "w").write("absent")
+try: open({cal_seen!r}, "w").write(open({cal!r}).read())
+except OSError: open({cal_seen!r}, "w").write("absent")
 '''
 OK = script("ok.py", LOOK + f'''
 import time
@@ -56,7 +64,8 @@ lights = []
 primed = []
 def runner(**over):
     kw = dict(log_path=log, allowed=lambda: (True, ""), stamp_path=stamp, lights_off=lambda: lights.append(time.time()),
-              photo_roots=(photos,), running=lambda: False, prime=lambda: primed.append(time.time()))
+              photo_roots=(photos,), running=lambda: False, prime=lambda: primed.append(time.time()),
+              calibration_path=cal, camera_csv=cam_csv)
     kw.update(over)
     return kw
 
@@ -114,6 +123,60 @@ t, ok, st = run(ORDER, prime=prime_marker)
 check("the lights are switched on BEFORE the camera script starts", (open(order).read(), st["state"]), ("lights were on first", "done"))
 primed.clear(); t, ok, st = run(OK)
 check("every photo is primed exactly once", len(primed), 1)
+
+# --- the phase: the lights first, then the camera (the page shows which step it is on)
+import threading
+gate = threading.Event()
+t = ttp.TestPhoto(script=OK, **runner(prime=lambda: gate.wait(5)))
+t.start()
+check("while the lights come on the phase is 'lights'", (t.status()["state"], t.status()["phase"]), ("running", "lights"))
+gate.set()
+end = time.time() + 5
+while t.status().get("phase") != "camera" and t.status()["state"] == "running" and time.time() < end: time.sleep(0.02)
+check("once the lights are on the phase moves on to 'camera'", t.status()["phase"], "camera")
+while t.status()["state"] == "running": time.sleep(0.05)
+check("the job still ends as a normal photo", t.status()["state"], "done")
+
+# --- calibration: every test photo re-focuses (unless AutoCalibration is off in the camera settings)
+CAL = script("cal.py", LOOK + f'''
+open({cal!r}, "w").write("lastcalibration=1799999999.5\\n")      # what TakePhoto writes when it has calibrated
+p = {NIGHT!r} + "/luna_2025-06-10T20-30-00-05-00.jpg"; open(p, "wb").write(b"x"); print("Image saved to " + p)''')
+def put_cal(text):
+    os.makedirs(os.path.dirname(cal), exist_ok=True); open(cal, "w").write(text)
+def get_cal():
+    try: return open(cal).read()
+    except OSError: return None
+OLD_CAL = "lastcalibration=1797000000.0\n"
+put_cal(OLD_CAL); set_autocal(1)
+check("will_recalibrate is true when AutoCalibration is 1", ttp.TestPhoto(**runner()).will_recalibrate(), True)
+t, ok, st = run(CAL)
+check("TakePhoto sees 'no calibration yet' (so it calibrates), and its own fresh stamp is kept", (open(cal_seen).read(), get_cal(), st["state"]),
+      ("lastcalibration=0\n", "lastcalibration=1799999999.5\n", "done"))
+put_cal(OLD_CAL)
+t, ok, st = run(BUSY)
+check("a photo that never calibrated puts the old calibration time back", (st["state"], get_cal()), ("failed", OLD_CAL))
+put_cal(OLD_CAL)
+t, ok, st = run(OK)
+check("a photo that did not calibrate (the fake OK) also leaves the old time", (get_cal(), open(cal_seen).read()), (OLD_CAL, "lastcalibration=0\n"))
+try: os.remove(cal)
+except OSError: pass
+t, ok, st = run(BUSY)
+check("with no calibration file at all there is none again afterwards", get_cal(), None)
+
+set_autocal(0); put_cal(OLD_CAL)
+check("will_recalibrate is false when AutoCalibration is 0", ttp.TestPhoto(**runner()).will_recalibrate(), False)
+t, ok, st = run(CAL)
+check("AutoCalibration off: TakePhoto is shown the real calibration time, untouched", open(cal_seen).read(), OLD_CAL)
+for v in ("false", "False", "off", "no"):
+    set_autocal(v)
+    check(f"AutoCalibration '{v}' counts as off", ttp.TestPhoto(**runner()).will_recalibrate(), False)
+set_autocal("1")
+os.remove(cam_csv)
+check("no camera settings file: TakePhoto's default (on) applies", ttp.TestPhoto(**runner()).will_recalibrate(), True)
+open(cam_csv, "w").write("SETTING,VALUE,DETAILS\nExposureTime,500,x\n")
+check("no AutoCalibration row: on (TakePhoto's default)", ttp.TestPhoto(**runner()).will_recalibrate(), True)
+set_autocal(1)
+put_cal(OLD_CAL)
 
 # --- failures: a plain reason, lights off, stamp back
 for label, path, words in (("busy with another photo", BUSY, "busy with another photo"),
