@@ -1420,14 +1420,14 @@ def run_script(script_path, *args, show_output=True, timeout_s=180):
 def start_web_config():
     """
     DEBUG / PARTY / HI POWER only (the modes with wifi): start the phone-config web app
-    (web_config.py, see WEB_CONFIG.md) as a detached background process. Never raises and
+    (webapp/web_config.py, see webapp/README.md) as a detached background process. Never raises and
     never waits: a web-server problem must not stop the box booting or the session starting.
     """
     try:
         log_dir = "/home/pi/Desktop/Mothbox/logs"
         os.makedirs(log_dir, exist_ok=True)
         out = open(os.path.join(log_dir, "web_config_log.txt"), "a")
-        Popen(["python3", "/home/pi/Desktop/Mothbox/web_config.py"],
+        Popen(["python3", "/home/pi/Desktop/Mothbox/webapp/web_config.py"],
               stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         log_ok("Web config app started (settings from a phone: see the address in the display footer).")
     except Exception as e:

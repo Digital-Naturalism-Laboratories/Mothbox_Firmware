@@ -58,8 +58,8 @@
 	Set rtc_battery to the cell this batch actually has.
 10) On a DIY box, check the boot log says 'Mothbox hardware: DIY' and the display footer says MOTHBOX DIY.
     On a Pro box it must say PRO. If either is wrong, set hardware=pro/diy in mothbox_settings.csv and report it.
-11) PHONE SETTINGS WEB APP + HOTSPOT (new, see WEB_CONFIG.md -> "For the image maintainer"):
-    a) ONCE per image master, as root:  sudo bash /home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh
+11) PHONE SETTINGS WEB APP + HOTSPOT (new, see webapp/README.md -> "For the image maintainer"):
+    a) ONCE per image master, as root:  sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh
        (patches /usr/bin/accesspopup so each box names its own hotspot "mothbox-<box name>", and adds the hotspot
        DNS file for the phone "no internet" check. Safe to repeat. Re-run it if AccessPopup is ever reinstalled.)
     b) Reboot, then check:  bash /home/pi/Desktop/Mothbox/scripts/setup_new_image.sh   (section 6 must have no WARN/FAIL)

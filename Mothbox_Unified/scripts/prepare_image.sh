@@ -46,10 +46,11 @@ done
 
 hdr "Per-box state (5a)"
 rm -f "$STATE"/*.txt "$STATE"/*.tmp "$STATE"/clock_battery_log.csv
+rm -rf "$STATE/thumbs" "$STATE/web_backup"           # photo thumbnails and saved-settings backups of the master
 ok "$STATE is empty -- it regenerates on first boot (incl. this box's coin cell history)"
 
 hdr "Test leftovers and caches (5b)"
-rm -rf "$MB/__pycache__" "$MB/tests/__pycache__" "$MB/scripts/__pycache__" "$MB/tools/__pycache__" "$MB/tools/mock_out"
+rm -rf "$MB/__pycache__" "$MB/tests/__pycache__" "$MB/scripts/__pycache__" "$MB/webapp/__pycache__" "$MB/webapp/tests/__pycache__" "$MB/tools/__pycache__" "$MB/tools/mock_out"
 rm -f /home/pi/thermtest.log /home/pi/fat_*.txt /home/pi/settings_backup.csv
 [ -d /media/usbtest ] && ! mountpoint -q /media/usbtest && rmdir /media/usbtest 2>/dev/null
 ok "python caches, display mock output and test files removed"
@@ -96,7 +97,7 @@ else
   warn "no working AccessPopup hotspot profile -- boxes away from known wifi will have no hotspot"
 fi
 # Each box names its own hotspot, and the hotspot's DNS points at the box so phones' internet checks reach the
-# web app (WEB_CONFIG.md). Both are image changes made by scripts/setup_hotspot.sh.
+# web app (webapp/README.md). Both are image changes made by webapp/setup_hotspot.sh.
 # The saved hotspot profile carries THIS master's hotspot name (mothbox-<master name>). Put the default back so
 # a freshly flashed box does not advertise the master's name for its first minute; Scheduler.py renames it
 # to the box's own name at every boot. (hotspot_ssid.txt itself is wiped with the other state/*.txt.)
@@ -111,12 +112,12 @@ fi
 if grep -q "hotspot_ssid.txt" /usr/bin/accesspopup 2>/dev/null; then
   ok "accesspopup reads the per-box hotspot name"
 else
-  warn "every box would share one hotspot name -- run: sudo bash /home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh"
+  warn "every box would share one hotspot name -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 fi
 if [ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ]; then
   ok "hotspot DNS points at the box (captive portal)"
 else
-  warn "no hotspot DNS file -- phones will say 'no internet' and may switch to mobile data: sudo bash /home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh"
+  warn "no hotspot DNS file -- phones will say 'no internet' and may switch to mobile data: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 fi
 
 hdr "Boot partition (5d)"
@@ -174,7 +175,7 @@ fi
 rm -f "$STATE/cloud_confirmed.txt" "$STATE/cloud_status.json" "$STATE/rclone.conf"
 ok "cloud upload ledger, status and the box's rclone.conf copy cleared"
 
-hdr "Web app PIN and phone check (WEB_CONFIG.md)"
+hdr "Web app PIN and phone check (webapp/README.md)"
 # A PIN set while testing would ship to every box, and a box's owner could not tell why the settings page asks for one.
 WPIN=$(grep -E "^web_pin," "$FAT/mothbox_settings.csv" | tail -1 | cut -d, -f2 | tr -d ' \r')
 if [ -n "$WPIN" ]; then

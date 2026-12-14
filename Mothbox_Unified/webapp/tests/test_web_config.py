@@ -7,12 +7,13 @@ leave a stray .tmp file on the boot partition.
 Starts the real server on a free port against a temp copy of the shipped
 mothbox_custom_Unified folder.
 
-    python3 tests/test_web_config.py
+    python3 webapp/tests/test_web_config.py
 """
 import os, sys, shutil, tempfile, threading, urllib.request, urllib.error
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))          # Mothbox_Unified/webapp
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(ROOT))                                   # Mothbox_Unified (net_info ...)
 import web_config as wc
 
 failures = 0
@@ -24,7 +25,7 @@ def check(label, got, want):
         print(f"     got:  {got!r}\n     want: {want!r}")
         failures += 1
 
-SRC = os.path.join(ROOT, "..", "mothbox_custom_Unified")
+SRC = os.path.join(ROOT, "..", "..", "mothbox_custom_Unified")
 tmp = tempfile.mkdtemp()
 cust, state = os.path.join(tmp, "custom"), os.path.join(tmp, "state")
 os.makedirs(cust)

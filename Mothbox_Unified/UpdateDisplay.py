@@ -385,7 +385,7 @@ info = dict(
 )
 
 # Where to point a phone: "NetworkName 192.168.1.5" in the footer, only while the web
-# config app is running and the box has an address (net_info.py, WEB_CONFIG.md).
+# config app is running and the box has an address (net_info.py, webapp/README.md).
 try:
     import net_info
     info["net"] = net_info.display_text()

@@ -5,7 +5,7 @@
 # It is safe to run again: each step checks first and only changes what is needed.
 #
 # Two changes outside this repository, both needed by the phone-config web app
-# (Mothbox_Unified/WEB_CONFIG.md):
+# (Mothbox_Unified/webapp/README.md):
 #
 #  1. A hotspot name for each box.  /usr/bin/accesspopup hard-codes the name
 #     ('mothboxwifi'), so every box in a workshop would show the same network.

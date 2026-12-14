@@ -5,7 +5,7 @@ net_info.py -- how can a phone or laptop reach this Mothbox right now?
 Used by the e-ink display (footer) and the web app's home page. It never
 assumes which role the wifi radio has: wlan0 may be a CLIENT of a known network
 or the box's own HOTSPOT (the AccessPopup NetworkManager profile), and eth0 may
-be plugged in as well. See WEB_CONFIG.md for the priority decision (wifi client
+be plugged in as well. See webapp/README.md for the priority decision (wifi client
 first, hotspot as the fallback).
 
 Pure parsing functions are separate from the commands that feed them so the
@@ -17,7 +17,7 @@ import subprocess
 import sys
 import unicodedata
 
-PORT_FILE = "/run/mothbox_web_port"   # written by web_config.py while it runs; /run is cleared at boot
+PORT_FILE = "/run/mothbox_web_port"   # written by webapp/web_config.py while it runs; /run is cleared at boot
 HOTSPOT_PROFILE = "AccessPopup"     # NetworkManager profile name of the box's own hotspot
 INTERFACES = ("eth0", "wlan0")      # wired first: it is the more reliable way in
 
@@ -144,7 +144,7 @@ def signature(links):
 # Workshops power on many Mothboxes at once, so each box names its own hotspot after
 # itself: "mothbox-<box name>" (the box name is the one on the display, e.g. nastyMara).
 # The accesspopup script reads the name from SSID_FILE when it (re)creates the hotspot
-# profile (scripts/setup_hotspot.sh patches it to), and apply_hotspot_name() also changes
+# profile (webapp/setup_hotspot.sh patches it to), and apply_hotspot_name() also changes
 # the saved profile directly, so a rename or a first boot takes effect without waiting.
 
 SSID_PREFIX = "mothbox-"

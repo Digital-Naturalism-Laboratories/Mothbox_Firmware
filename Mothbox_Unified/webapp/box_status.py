@@ -22,7 +22,9 @@ import shutil
 import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))          # .../Mothbox/webapp
+PARENT = os.path.dirname(HERE)                             # .../Mothbox: display_render, session, mothbox_paths ...
+sys.path.insert(0, PARENT)
 sys.path.insert(0, HERE)
 
 import display_render as dr
@@ -313,5 +315,5 @@ if __name__ == "__main__":
         import mothbox_paths
         sd, sc = str(mothbox_paths.STATE_ROOT), str(mothbox_paths.SETTINGS_CSV)
     except Exception:
-        sd, sc = "/tmp/mothbox_state", os.path.join(HERE, "..", "mothbox_custom_Unified", "mothbox_settings.csv")
+        sd, sc = "/tmp/mothbox_state", os.path.join(PARENT, "..", "mothbox_custom_Unified", "mothbox_settings.csv")
     print(json.dumps(gather(sd, sc), indent=2))

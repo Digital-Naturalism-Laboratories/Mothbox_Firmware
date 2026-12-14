@@ -470,7 +470,7 @@ def render_status(info):
         draw.line([(0, FOOT_Y - 1), (WIDTH, FOOT_Y - 1)], fill=BLACK)
         x = tag(draw, 0, FOOT_Y, mode)
         ver = f"{str(get('hw') or '').upper()} v{get('version', '?')}".strip()
-        # When the box is on a network (web config app, WEB_CONFIG.md) the footer tells the
+        # When the box is on a network (web config app, webapp/README.md) the footer tells the
         # person where to point their phone -- "NetworkName 192.168.1.5" -- in place of the
         # GPS text. Only ever the footer: there is no spare row anywhere else. A later
         # render_network() screen with a QR code is the place for anything bigger.

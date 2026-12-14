@@ -15,7 +15,7 @@ address (shown on the e-ink footer) and gets:
     /mothbox_settings.csv            already do when opened over http)
 
 Nothing else is served: the allowlist is exact, so there is no path to traverse.
-Why it is built this way, and how to change it: WEB_CONFIG.md.
+Why it is built this way, and how to change it: README.md in this folder.
 
 WRITING TO THE BOOT PARTITION. The settings files live on the FAT boot
 partition, and rewriting files there during power cuts is what corrupted boxes
@@ -38,7 +38,7 @@ Mothbox way: put the SD card in a computer and clear that value. The settings
 editor can never change it: a saved settings file always keeps the stored web_pin.
 
 Run by hand for testing:
-    python3 web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate
+    python3 webapp/web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate
 """
 import argparse
 import contextlib
@@ -60,7 +60,9 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))          # .../Mothbox/webapp
+PARENT = os.path.dirname(HERE)                             # .../Mothbox: net_info, display_render, mothbox_paths ...
+sys.path.insert(0, PARENT)
 sys.path.insert(0, HERE)
 import log_browser
 import photo_browser
@@ -70,7 +72,7 @@ try:
     DEFAULT_DIR = str(mothbox_paths.BOOT_CUSTOM)
     DEFAULT_STATE = str(mothbox_paths.STATE_ROOT)
 except Exception:                              # running on a dev machine
-    DEFAULT_DIR = os.path.join(HERE, "..", "mothbox_custom_Unified")
+    DEFAULT_DIR = os.path.join(PARENT, "..", "mothbox_custom_Unified")
     DEFAULT_STATE = "/tmp/mothbox_state"
 
 PHOTO_ROOTS = ("/home/pi/Desktop/Mothbox/photos", "/home/pi/Desktop/Mothbox/photos_backedup")
@@ -91,7 +93,7 @@ MAX_FORM = 4096
 # CAPTIVE PORTAL. A phone joining wifi asks a well-known web address "is there internet?".
 # The hotspot has none, so Android marks it "no internet" and may flip Chrome to mobile data
 # mid-page (ERR_NETWORK_CHANGED). Hotspot DNS points every name at this box (see
-# scripts/setup_hotspot.sh), so those questions arrive here. The web_portal setting picks the answer:
+# webapp/setup_hotspot.sh), so those questions arrive here. The web_portal setting picks the answer:
 #   redirect (default)  "sign in to network": the phone offers to open this app, and afterwards uses the network
 #   internet            "yes, internet": plain success replies, so the phone just stays on the network
 #   off                 no special handling

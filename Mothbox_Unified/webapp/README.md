@@ -10,17 +10,17 @@ ordinary firmware (Python standard library only: no new packages, no systemd uni
 
 | Outside-the-repo change | Why | Done by |
 |---|---|---|
-| `/usr/bin/accesspopup`: the `ap_ssid=` line reads `/var/lib/mothbox/state/hotspot_ssid.txt` | every box names its own hotspot `mothbox-<box name>` (workshops) | `scripts/setup_hotspot.sh` |
-| `/etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf` (`address=/#/192.168.50.5`) | phones' "is there internet?" check reaches the box, so Android does not flip Chrome to mobile data | `scripts/setup_hotspot.sh` |
+| `/usr/bin/accesspopup`: the `ap_ssid=` line reads `/var/lib/mothbox/state/hotspot_ssid.txt` | every box names its own hotspot `mothbox-<box name>` (workshops) | `webapp/setup_hotspot.sh` |
+| `/etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf` (`address=/#/192.168.50.5`) | phones' "is there internet?" check reaches the box, so Android does not flip Chrome to mobile data | `webapp/setup_hotspot.sh` |
 
 **Steps, in order** (also step 11 of `zzzz_NewImageChecklist.txt`):
 
-1. **Deploy as usual** (README, "Deploying to a box"). New firmware files: `web_config.py`, `net_info.py`, `box_status.py`,
-   `scripts/setup_hotspot.sh`, `WEB_CONFIG.md`, `tests/test_web_config.py`, `tests/test_net_info.py`, `tests/test_box_status.py`. The
+1. **Deploy as usual** (README, "Deploying to a box"). New firmware files: the whole `webapp/` folder (server, page data, `setup_hotspot.sh`, this README, tests) and
+   `net_info.py` (shared with the e-ink display, so it stays at the top level). The
    `mothbox_custom` folder gets the two updated `*_editor.html` files and two new rows in `mothbox_settings.csv`
    (`web_pin` blank = no PIN, `web_portal` = `redirect`). A box already in the field whose settings file lacks those rows
    needs nothing: the defaults are the same (the PIN page adds its row when someone sets a PIN).
-2. **On the master, once:** `sudo bash /home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh`, then reboot. It is safe to run
+2. **On the master, once:** `sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh`, then reboot. It is safe to run
    again, keeps the original as `/usr/bin/accesspopup.orig`, and checks the DNS file with `dnsmasq --test`.
    **Run it again if AccessPopup is ever reinstalled or upgraded** (the installer overwrites the patched line).
 3. **Check:** `bash /home/pi/Desktop/Mothbox/scripts/setup_new_image.sh` (section 6 must show no WARN or FAIL), then a phone
@@ -167,25 +167,30 @@ the two updates. The replace is atomic, so the file is never half-written.
 
 ## Files
 
+Everything for the web app is in `Mothbox_Unified/webapp/`, except `net_info.py` (the e-ink display uses it too)
+and the small hooks listed below.
+
 | File | Role |
 |---|---|
-| `web_config.py` | the web server |
-| `box_status.py` | the Status page's data: the e-ink screen's facts (same files, same `display_render` formatting) plus uptime, CPU temperature, last photo; slow reads cached |
-| `net_info.py` | finds the box's addresses (display footer, home page); names the hotspot after the box; `--watch` refreshes the display when the address changes |
-| `scripts/setup_hotspot.sh` | one-time image setup: per-box hotspot name, hotspot DNS for the captive portal |
+| `webapp/web_config.py` | the web server and its pages (home, PIN, status, photos, logs); the file `Scheduler.py` launches |
+| `webapp/box_status.py` | the Status page's data: the e-ink screen's facts (same files, same `display_render` formatting) plus uptime, CPU temperature, last photo; slow reads cached |
+| `webapp/photo_browser.py` | the Photos pages' data: nights from `photos/` and `photos_backedup/`, cached thumbnails (200 px) and previews (1600 px) in `/var/lib/mothbox/state/thumbs/` |
+| `webapp/log_browser.py` | the Logs pages' data: lists `/home/pi/Desktop/Mothbox/logs/` (whatever files are there) and reads only the end of one (default 100 KB, "show earlier" up to 3.2 MB); whole files are downloaded in chunks. Logs are not scrubbed, so the PIN is what protects them |
+| `webapp/setup_hotspot.sh` | one-time image setup: per-box hotspot name, hotspot DNS for the captive portal |
+| `webapp/tests/` | `test_web_config.py`, `test_box_status.py`, `test_photo_browser.py`, `test_log_browser.py` (run each with `python3 webapp/tests/<name>.py`) |
+| `net_info.py` | finds the box's addresses (display footer, home page); names the hotspot after the box; `--watch` refreshes the display when the address changes. Tested by `tests/test_net_info.py` |
 | `Scheduler.py` | `start_web_config()`, `wait_for_address()` before the boot display |
 | `UpdateDisplay.py`, `display_render.py` | footer text |
 | `../mothbox_custom_Unified/*_editor.html` | the editors; saving over http shows the server's reason when it refuses a file |
-| `tests/test_web_config.py`, `tests/test_net_info.py`, `tests/test_box_status.py` | tests |
 
 Logs: `/home/pi/Desktop/Mothbox/logs/web_config_log.txt`. By hand on a dev machine:
-`python3 web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate`.
+`python3 webapp/web_config.py --port 8080 --dir ../mothbox_custom_Unified --state-dir /tmp/mbstate`.
 
 ## Hotspot name per box, and the phone's "no internet" check
 
 Two things in the OS image cannot be changed from this repo, so
-**`scripts/setup_hotspot.sh` is run once on the image master** (`sudo bash
-/home/pi/Desktop/Mothbox/scripts/setup_hotspot.sh`; safe to repeat;
+**`webapp/setup_hotspot.sh` is run once on the image master** (`sudo bash
+/home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh`; safe to repeat;
 `scripts/prepare_image.sh` warns if it was never run):
 
 1. **Per-box hotspot name.** `Scheduler.py` writes `mothbox-<box name>` to
@@ -249,7 +254,7 @@ worked and Firefox hung; whether this permission is the cause there was still be
 
 ## Testing on phones (checklist)
 
-0. Once per image: `sudo bash scripts/setup_hotspot.sh`, reboot.
+0. Once per image: `sudo bash webapp/setup_hotspot.sh`, reboot.
 1. Out of range of saved wifi (or `sudo accesspopup -a`), Debug mode: `mothbox-<name>` appears
    (the name on the e-ink display). With two boxes on at once, each shows its own.
 2. Join it, with mobile data ON. Android should offer **Sign in to network** (`web_portal` =
@@ -259,10 +264,12 @@ worked and Firefox hung; whether this permission is the cause there was still be
 5. Try a wrong PIN five times: sign-ins pause for a minute.
 6. Turn wifi off and on on the phone mid-edit, Save: expect the "lost the connection" message.
 7. Open **Box status**: it should match the e-ink screen (mode, next wake, battery, storage, alerts). Unplug the camera and wait for the refresh: a red CAMERA DISCONNECTED bar appears.
-8. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
+8. Open **Photos**: nights are listed newest first; open one, thumbnails appear as you scroll; tap one for the preview, then **Download full size** and check the file arrives on the phone.
+9. Open **Logs**: the files are listed, most recently written first; open `Scheduler_log.txt` (newest lines at the bottom), use **Show earlier lines**, and **Download** one to the phone.
+10. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
 
 ## Later
 
-Photo browser, test photo from the camera, log viewer/download (all fit the stdlib server: a route plus a handler in `make_handler`'s `ROUTES`; Flask was considered again and still not needed), QR code on the e-ink display (the open hotspot name
+Test photo from the camera (fits the stdlib server: a route plus a handler in `make_handler`'s `ROUTES`; Flask was considered again and still not needed), QR code on the e-ink display (the open hotspot name
 and address are fixed, so a QR code can carry both), optional `wifi_priority` setting,
 a password on the hotspot itself (the `accesspopup` script removes it by design).

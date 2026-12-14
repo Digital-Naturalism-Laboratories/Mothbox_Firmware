@@ -4,12 +4,13 @@ The Status page reads the same files as the e-ink screen. It must show them, say
 "?" for anything missing, and never raise -- a box with no sensors, no control
 files or a half-written file still gets a page.
 
-    python3 tests/test_box_status.py
+    python3 webapp/tests/test_box_status.py
 """
 import os, sys, tempfile, shutil
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))          # Mothbox_Unified/webapp
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(ROOT))                                   # Mothbox_Unified
 import box_status as bs
 
 failures = 0
