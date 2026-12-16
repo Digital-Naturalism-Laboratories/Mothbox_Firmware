@@ -123,6 +123,8 @@ else
 fi
 [ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ] \
   && warn "old captive-portal DNS file present -- remove it: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
+grep -q "192\.168\.50\." /usr/bin/accesspopup 2>/dev/null \
+  && warn "accesspopup still has the old hotspot address 192.168.50.x -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 nmcli -g 802-11-wireless.ssid connection show AccessPopup >/dev/null 2>&1 \
   && ok "AccessPopup hotspot profile exists (now: $(nmcli -g 802-11-wireless.ssid connection show AccessPopup 2>/dev/null))" \
   || warn "no AccessPopup hotspot profile yet (it is created the first time the hotspot starts)"

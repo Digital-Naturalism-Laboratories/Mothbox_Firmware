@@ -201,6 +201,48 @@ def apply_hotspot_name(name, ssid_file=SSID_FILE, run=None):
     return ssid
 
 
+
+# ------------------------------------------------------------- hotspot address
+#
+# The hotspot used to sit at 192.168.50.5. 10.0.0.1 is shorter to type and remember. The same on
+# every box: each hotspot is its own network, and a phone joins one at a time. The accesspopup
+# script only uses its own value when it has to create the profile again (webapp/setup_hotspot.sh
+# patches that too); apply_hotspot_address() fixes the saved profile at every boot.
+
+HOTSPOT_IP = "10.0.0.1"
+HOTSPOT_PREFIX = 24
+
+
+def apply_hotspot_address(ip=HOTSPOT_IP, run=None):
+    """
+    Make the saved hotspot profile use `ip`/24 (the box itself is the only host that needs to know
+    the gateway: the hotspot has no uplink, so no gateway is set). Called by Scheduler.py at boot;
+    never raises. Does nothing when the address is already right, or when there is no profile yet.
+    A hotspot that is up is brought up again so phones get the new address (once, after an update).
+    Returns True if the profile was changed.
+    """
+    want = f"{ip}/{HOTSPOT_PREFIX}"
+
+    def sh(cmd):
+        if run:
+            return run(cmd)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+
+    try:
+        if not sh(["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", HOTSPOT_PROFILE]).strip():
+            return False                     # no profile yet: accesspopup creates it with its own (patched) address
+        saved = sh(["nmcli", "-g", "ipv4.addresses", "connection", "show", HOTSPOT_PROFILE]).strip()
+        if saved == want:
+            return False
+        sh(["nmcli", "connection", "modify", HOTSPOT_PROFILE, "ipv4.addresses", want, "ipv4.gateway", ""])
+        active = sh(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"]).splitlines()
+        if HOTSPOT_PROFILE in [a.strip() for a in active]:
+            sh(["nmcli", "connection", "up", HOTSPOT_PROFILE])
+        return True
+    except Exception:
+        return False
+
+
 def watch(refresh, current=display_text, step_s=15, sleep=None, max_checks=None):
     """
     Debug / Party / HI POWER: the address often arrives AFTER the boot display was drawn

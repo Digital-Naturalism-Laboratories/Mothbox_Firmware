@@ -105,6 +105,29 @@ ni.apply_hotspot_name("nastyMara", sf, run=fake_run("", ""))
 check("no profile yet: left for accesspopup to create", any(c[2:3] == ["modify"] for c in calls), False)
 check("unwritable state dir: returns '' and does not raise", ni.apply_hotspot_name("x", "/proc/nope/x.txt", run=fake_run("", "")), "")
 
+# ---- hotspot address
+calls.clear()
+def fake_addr(ssid, addr, active):
+    def run(cmd):
+        calls.append(cmd)
+        if cmd[:3] == ["nmcli", "-g", "802-11-wireless.ssid"]: return ssid + "\n"
+        if cmd[:3] == ["nmcli", "-g", "ipv4.addresses"]: return addr + "\n"
+        if "--active" in cmd: return active
+        return ""
+    return run
+check("old address replaced", ni.apply_hotspot_address(run=fake_addr("mothboxwifi", "192.168.50.5/24", "AccessPopup\n")), True)
+check("modify sets 10.0.0.1/24 and clears the gateway", ["nmcli", "connection", "modify", "AccessPopup", "ipv4.addresses", "10.0.0.1/24", "ipv4.gateway", ""] in calls, True)
+check("hotspot that is up is brought up again", ["nmcli", "connection", "up", "AccessPopup"] in calls, True)
+calls.clear()
+check("already right: untouched", (ni.apply_hotspot_address(run=fake_addr("x", "10.0.0.1/24", "AccessPopup\n")), any(c[2:3] == ["modify"] for c in calls)), (False, False))
+calls.clear()
+check("no profile yet: untouched", (ni.apply_hotspot_address(run=fake_addr("", "", "")), any(c[2:3] == ["modify"] for c in calls)), (False, False))
+calls.clear()
+ni.apply_hotspot_address(run=fake_addr("x", "192.168.50.5/24", "Radio snack\n"))
+check("not up: changed but not brought up", (["nmcli", "connection", "up", "AccessPopup"] in calls, any(c[2:3] == ["modify"] for c in calls)), (False, True))
+def boom(cmd): raise OSError("no nmcli")
+check("no nmcli: returns False, does not raise", ni.apply_hotspot_address(run=boom), False)
+
 if failures:
     print(f"\n{failures} check(s) FAILED")
     sys.exit(1)

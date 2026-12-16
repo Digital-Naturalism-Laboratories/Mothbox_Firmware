@@ -5,12 +5,13 @@ a browser, without taking the SD card out.
 
 ## For the image maintainer (what to do when this is merged)
 
-**One thing lives outside this repository and must be done on the image master, once.** Everything else is
+**Two things live outside this repository and must be done on the image master, once.** Everything else is
 ordinary firmware (Python standard library only: no new packages, no systemd units, no firewall changes).
 
 | Outside-the-repo change | Why | Done by |
 |---|---|---|
 | `/usr/bin/accesspopup`: the `ap_ssid=` line reads `/var/lib/mothbox/state/hotspot_ssid.txt` | every box names its own hotspot `mothbox-<box name>` (workshops) | `webapp/setup_hotspot.sh` |
+| `/usr/bin/accesspopup`: `192.168.50.5` / `.254` become `10.0.0.1` / `10.0.0.254` | the hotspot address is short to type. The same on every box (each hotspot is its own network). `Scheduler.py` also sets the saved profile at every boot, so a box with the old profile fixes itself | `webapp/setup_hotspot.sh` |
 
 **Steps, in order** (also step 11 of `zzzz_NewImageChecklist.txt`):
 
@@ -62,7 +63,7 @@ ordinary firmware (Python standard library only: no new packages, no systemd uni
 
 **On the hotspot:** the network is called **`mothbox-<box name>`** (the box name is the
 one on the e-ink display, e.g. `mothbox-nastyMara`, so many boxes at a workshop can be
-told apart), it is **open (no password)**, and the box is at **`http://192.168.50.5/`**.
+told apart), it is **open (no password)**, and the box is at **`http://10.0.0.1/`**.
 (`AccessPopup` is only the internal profile name.) A box with no name yet, or an image
 without the one-time setup below, shows the old shared name `mothboxwifi`.
 
@@ -264,7 +265,7 @@ project chose the plain behaviour. If it is ever wanted again, see the git histo
 
 ## A browser hangs, then "unable to connect" (Android 17)
 
-Android 17 blocks connections to local addresses (like the box's `192.168.50.5`) by default for apps
+Android 17 blocks connections to local addresses (like the box's `10.0.0.1`) by default for apps
 that target Android 17, until the user grants a **Nearby devices / Local network** permission
 (`ACCESS_LOCAL_NETWORK`; [Android docs](https://developer.android.com/privacy-and-security/local-network-permission)).
 A blocked connection simply times out, which looks exactly like the box not answering, and the
@@ -285,7 +286,7 @@ worked and Firefox hung; whether this permission is the cause there was still be
 0. Once per image: `sudo bash webapp/setup_hotspot.sh`, reboot.
 1. Out of range of saved wifi (or `sudo accesspopup -a`), Debug mode: `mothbox-<name>` appears
    (the name on the e-ink display). With two boxes on at once, each shows its own.
-2. Join it with mobile data OFF and open `http://192.168.50.5/` in the browser. (With mobile data on, Android may
+2. Join it with mobile data OFF and open `http://10.0.0.1/` in the browser. (With mobile data on, Android may
    say "no internet" and Chrome may show `ERR_NETWORK_CHANGED`: expected.)
 3. Open both editors, change a value, Save: the status line says it saved. Reload to confirm.
 4. Set a PIN on the **Web app PIN** page. Open the home page from a second phone: it asks for the PIN.
