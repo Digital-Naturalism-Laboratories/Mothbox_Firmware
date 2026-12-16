@@ -4,7 +4,7 @@
 # Run on a Mothbox (or the image master) as root, once:   sudo bash setup_hotspot.sh
 # It is safe to run again: each step checks first and only changes what is needed.
 #
-# Two changes outside this repository, both needed by the phone-config web app
+# One change outside this repository, both needed by the phone-config web app
 # (Mothbox_Unified/webapp/README.md):
 #
 #  1. A hotspot name for each box.  /usr/bin/accesspopup hard-codes the name
@@ -14,17 +14,16 @@
 #     (Scheduler.py also changes the saved profile directly, so this only matters
 #     when accesspopup has to create the profile again.)
 #
-#  2. Hotspot DNS that points every name at the box, so a phone's "is there
-#     internet?" check reaches the box's web app (see web_portal in
-#     mothbox_settings.csv). The hotspot has no internet, so nothing is lost.
-#     NetworkManager's hotspot runs dnsmasq with every file in
-#     /etc/NetworkManager/dnsmasq-shared.d/.
+#  2. Cleanup only: an earlier test build added a hotspot DNS file that answered every
+#     name with the box (a "captive portal" for phones' internet checks). That idea was
+#     dropped -- the hotspot now has no special handling -- so this removes the file if
+#     an image master still has it.
 set -u
 
 # (The MB_* overrides are for trying this on a copy; leave them unset on a real box.)
 SCRIPT=${MB_ACCESSPOPUP:-/usr/bin/accesspopup}
 DNSDIR=${MB_DNSDIR:-/etc/NetworkManager/dnsmasq-shared.d}
-DNSFILE=$DNSDIR/mothbox-portal.conf
+DNSFILE=$DNSDIR/mothbox-portal.conf     # only ever written by the dropped captive-portal test build
 SSIDFILE=/var/lib/mothbox/state/hotspot_ssid.txt
 
 ok()   { echo "  OK    $*"; }
@@ -49,21 +48,11 @@ if [ -f "$SCRIPT" ]; then
   bash -n "$SCRIPT" 2>/dev/null && ok "$SCRIPT still parses" || warn "$SCRIPT does not parse -- restore $SCRIPT.orig"
 fi
 
-echo "2. hotspot DNS for the captive portal"
-IP=$(grep -oP "^ap_ip='\K[0-9.]+" "$SCRIPT" 2>/dev/null)
-IP=${IP:-192.168.50.5}
-WANT="address=/#/$IP"
-if [ -f "$DNSFILE" ] && grep -qx "$WANT" "$DNSFILE"; then
-  ok "$DNSFILE already points every name at $IP"
+echo "2. old captive-portal DNS file (removed if present)"
+if [ -f "$DNSFILE" ]; then
+  rm -f "$DNSFILE" && did "removed $DNSFILE" || warn "could not remove $DNSFILE"
 else
-  mkdir -p "$DNSDIR" && printf '# Mothbox: answer every name with the box itself (phones'"'"' internet checks, captive portal)\n%s\n' "$WANT" > "$DNSFILE" \
-    && did "wrote $DNSFILE ($WANT)" || warn "could not write $DNSFILE"
-fi
-# A broken file in that folder would stop the hotspot handing out addresses, so check it with dnsmasq itself
-# (not possible when working on a card mounted on another computer: dnsmasq is only checked if it is installed).
-if [ -f "$DNSFILE" ] && command -v dnsmasq >/dev/null 2>&1; then
-  if dnsmasq --test --conf-file="$DNSFILE" >/dev/null 2>&1; then ok "dnsmasq accepts $DNSFILE"
-  else warn "dnsmasq rejected $DNSFILE -- removing it so the hotspot keeps working"; rm -f "$DNSFILE"; fi
+  ok "no $DNSFILE"
 fi
 
 echo

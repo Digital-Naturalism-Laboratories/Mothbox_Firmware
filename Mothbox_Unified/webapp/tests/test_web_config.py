@@ -378,39 +378,11 @@ with open(os.path.join(cust, "mothbox_settings.csv"), "w", encoding="utf-8", new
     f.write(txt.replace("web_pin,7777,", "web_pin,,"))
 check("clearing web_pin on the card removes the PIN, no restart needed", raw("GET", "/mothbox_settings.csv")[0], 200)
 
-# =====================================================================
-# Captive portal: how the hotspot answers phones' "is there internet?" checks
-# =====================================================================
-def set_portal(value):
-    txt = on_disk("mothbox_settings.csv")
-    lines = [l for l in txt.split("\n") if not l.startswith("web_portal,")]
-    if value is not None:
-        lines.insert(len(lines) - 1, f"web_portal,{value},x")
-    with open(os.path.join(cust, "mothbox_settings.csv"), "w", encoding="utf-8", newline="") as f:
-        f.write("\n".join(lines))
-
-set_portal(None)                       # no row at all: the default
-code, body, h = raw("GET", "/generate_204")
-check("default is the portal: Android's check is redirected to the app", (code, h.get("location", "").startswith("http://127.0.0.1:")), (302, True))
-check("Apple's check redirected too", raw("GET", "/hotspot-detect.html")[0], 302)
-check("a stray website is sent to the app", (raw("GET", "/", host="www.example.com")[0], raw("GET", "/news", host="example.org")[0]), (302, 302))
-check("the box's own names are not redirected", (raw("GET", "/", host="mothbox.local")[0], raw("GET", "/", host="127.0.0.1")[0]), (200, 200))
-set_portal("redirect")
-check("explicit redirect same", raw("GET", "/gen_204")[0], 302)
-set_portal("internet")
-check("internet mode: Android check gets 204", (raw("GET", "/generate_204")[0], raw("GET", "/generate_204")[1]), (204, ""))
-check("internet mode: Apple gets Success", "Success" in raw("GET", "/hotspot-detect.html")[1], True)
-check("internet mode: Windows text", raw("GET", "/connecttest.txt")[1], "Microsoft Connect Test")
-check("internet mode: strays are not redirected", raw("GET", "/", host="www.example.com")[0], 200)
-set_portal("off")
-check("off: probes are plain 404s", raw("GET", "/generate_204")[0], 404)
-set_portal("nonsense")
-check("a bad value falls back to the default", raw("GET", "/generate_204")[0], 302)
-set_portal("redirect")
-# probes are answered before sign-in: a phone's check carries no cookie
+# The phone's "is there internet?" checks get no special handling: plain 404, and a stray host name is not redirected
+check("a phone's internet check is a plain 404", (raw("GET", "/generate_204")[0], raw("GET", "/hotspot-detect.html")[0]), (404, 404))
+check("a request for another host name is not redirected", raw("GET", "/", host="www.example.com")[0] in (200, 401), True)
 raw("POST", "/pin", form={"new": "1357", "again": "1357"})
-check("with a PIN set, probes still answered (no sign-in loop)", raw("GET", "/generate_204")[0], 302)
-check("...while the app itself still asks for the PIN", raw("GET", "/mothbox_settings.csv")[0], 401)
+check("...and the app still asks for the PIN", raw("GET", "/mothbox_settings.csv")[0], 401)
 with open(os.path.join(cust, "mothbox_settings.csv"), encoding="utf-8") as f:
     txt = f.read()
 with open(os.path.join(cust, "mothbox_settings.csv"), "w", encoding="utf-8", newline="") as f:

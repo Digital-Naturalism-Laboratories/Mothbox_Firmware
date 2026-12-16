@@ -121,14 +121,8 @@ if [ -f /usr/bin/accesspopup ]; then
 else
   warn "/usr/bin/accesspopup not found: this image has no hotspot (AccessPopup is not installed)"
 fi
-DNSF=/etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf
-if [ -f "$DNSF" ]; then
-  ok "hotspot DNS file present ($DNSF)"
-  command -v dnsmasq >/dev/null 2>&1 && { dnsmasq --test --conf-file="$DNSF" >/dev/null 2>&1 \
-    && ok "dnsmasq accepts it" || bad "dnsmasq REJECTS $DNSF -- the hotspot may not hand out addresses: sudo rm $DNSF"; }
-else
-  warn "no hotspot DNS file -- phones will say 'no internet' and may flip Chrome to mobile data: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
-fi
+[ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ] \
+  && warn "old captive-portal DNS file present -- remove it: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 nmcli -g 802-11-wireless.ssid connection show AccessPopup >/dev/null 2>&1 \
   && ok "AccessPopup hotspot profile exists (now: $(nmcli -g 802-11-wireless.ssid connection show AccessPopup 2>/dev/null))" \
   || warn "no AccessPopup hotspot profile yet (it is created the first time the hotspot starts)"

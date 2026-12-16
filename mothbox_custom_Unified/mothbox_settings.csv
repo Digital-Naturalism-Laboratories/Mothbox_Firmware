@@ -34,4 +34,3 @@ cloud_when,between_windows, cloud upload: between_windows (default: while the bo
 cloud_interval,60, cloud upload: minutes between upload attempts (10-1440). One also starts when each capture window ends
 cloud_bwlimit,, cloud upload: optional speed limit e.g. 2M (megabytes per second). Blank for none
 web_pin,, web app PIN (4-8 digits) for the settings pages you open from a phone. Blank = no PIN (default). Change it in the web app. A forgotten PIN: clear this value on the SD card. Stored as plain text
-web_portal,redirect, how the hotspot answers a phone's check for internet. redirect (default): the phone offers 'Sign in to network' and opens the settings page. internet: pretend there is internet so the phone just stays connected. off: no special handling

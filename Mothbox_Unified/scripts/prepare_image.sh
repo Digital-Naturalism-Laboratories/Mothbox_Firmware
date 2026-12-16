@@ -96,8 +96,7 @@ if [ -n "$AP" ]; then
 else
   warn "no working AccessPopup hotspot profile -- boxes away from known wifi will have no hotspot"
 fi
-# Each box names its own hotspot, and the hotspot's DNS points at the box so phones' internet checks reach the
-# web app (webapp/README.md). Both are image changes made by webapp/setup_hotspot.sh.
+# Each box names its own hotspot (webapp/README.md). That is an image change made by webapp/setup_hotspot.sh.
 # The saved hotspot profile carries THIS master's hotspot name (mothbox-<master name>). Put the default back so
 # a freshly flashed box does not advertise the master's name for its first minute; Scheduler.py renames it
 # to the box's own name at every boot. (hotspot_ssid.txt itself is wiped with the other state/*.txt.)
@@ -115,9 +114,7 @@ else
   warn "every box would share one hotspot name -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 fi
 if [ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ]; then
-  ok "hotspot DNS points at the box (captive portal)"
-else
-  warn "no hotspot DNS file -- phones will say 'no internet' and may switch to mobile data: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
+  warn "old captive-portal DNS file present -- remove it: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 fi
 
 hdr "Boot partition (5d)"
@@ -183,9 +180,6 @@ if [ -n "$WPIN" ]; then
 else
   ok "no web app PIN in the settings (the default: off)"
 fi
-WPORTAL=$(grep -E "^web_portal," "$FAT/mothbox_settings.csv" | tail -1 | cut -d, -f2 | tr -d ' \r')
-echo "  web_portal = ${WPORTAL:-<missing: defaults to redirect>}  (shipped default: redirect)"
-[ -z "$WPORTAL" ] || [ "$WPORTAL" = "redirect" ] || warn "web_portal is not the shipped default 'redirect'"
 
 hdr "Clock coin cell"
 CELL=$(grep -E "^rtc_battery," "$FAT/mothbox_settings.csv" | cut -d, -f2 | tr -d ' \r')
