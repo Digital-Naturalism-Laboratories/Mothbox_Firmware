@@ -80,7 +80,7 @@ def set_clock(epoch_ms, state_dir=None, run=_run, clear_lost=None, refresh=_refr
     rc, err = run(["date", "-u", "-s", f"@{t:.3f}"])
     if rc != 0:
         return False, f"The box would not take the new time ({err or 'date failed'}). Nothing was changed."
-    rc_rtc, err_rtc = run(["hwclock", "-w"])
+    rc_rtc, err_rtc = run([clock_battery.hwclock_cmd(), "-w"])
     state_dir = state_dir or clock_battery.DEFAULT_STATE_DIR
     try:
         cleared = (clear_lost or clock_battery.clear_clock_lost)(state_dir, t)
@@ -92,8 +92,9 @@ def set_clock(epoch_ms, state_dir=None, run=_run, clear_lost=None, refresh=_refr
     print(f"[clock_sync] clock set from a phone: was {moved}; RTC {'saved' if rc_rtc == 0 else 'NOT saved: ' + err_rtc}"
           f"{'; CLOCK LOST cleared' if cleared else ''}", flush=True)
     if rc_rtc != 0:
-        return True, ("The clock is set for now, but it could not be saved to the clock chip, so it will be wrong "
-                      f"again after a restart ({err_rtc or 'hwclock failed'}).")
+        # Not ok: the person has to know, the box will be wrong again after its next restart.
+        return False, ("The clock is set for now, but it could not be saved to the clock chip, so it will be wrong "
+                       f"again after a restart ({err_rtc or 'hwclock failed'}).")
     return True, "The box's clock is set to this phone's time" + (" and CLOCK LOST is cleared." if cleared else ".")
 
 

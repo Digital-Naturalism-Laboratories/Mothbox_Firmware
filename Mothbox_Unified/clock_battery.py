@@ -355,10 +355,21 @@ def ntp_synced():
         return False
 
 
+def hwclock_cmd():
+    """
+    hwclock by its full path. It lives in /usr/sbin, which is NOT on cron's PATH (/usr/bin:/bin) -- and the
+    Scheduler, the web app and everything they start inherit cron's. A bare "hwclock" there fails with
+    "No such file or directory" (found Dec 2026 via the web app's Clock page), so the RTC was never written.
+    """
+    import shutil
+    search = os.pathsep.join([os.environ.get("PATH", ""), "/usr/sbin", "/sbin", "/usr/bin", "/bin"])
+    return shutil.which("hwclock", path=search) or "/usr/sbin/hwclock"
+
+
 def save_time_to_rtc():
     """The system time is good: put it in the RTC too, so the next boot has it."""
     try:
-        return subprocess.run(["hwclock", "-w"], capture_output=True, timeout=20).returncode == 0
+        return subprocess.run([hwclock_cmd(), "-w"], capture_output=True, timeout=20).returncode == 0
     except Exception:
         return False
 

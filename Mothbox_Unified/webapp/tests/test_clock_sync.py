@@ -29,7 +29,8 @@ def clear(state, t): cleared.append((state, t)); return True
 ok, msg = cs.set_clock(str(T * 1000 + 250), state_dir="/st", run=run_ok, clear_lost=clear,
                        refresh=lambda: refreshed.append(1), now=lambda: T - 3600)
 check("a good time is set", ok, True)
-check("system clock first, as UTC epoch, then the RTC", calls, [["date", "-u", "-s", f"@{T}.250"], ["hwclock", "-w"]])
+check("system clock first, as UTC epoch, then the RTC", (calls[0], calls[1][1:]), (["date", "-u", "-s", f"@{T}.250"], ["-w"]))
+check("hwclock is called by its full path (cron's PATH has no /usr/sbin)", (os.path.isabs(calls[1][0]), calls[1][0].endswith("hwclock")), (True, True))
 check("CLOCK LOST cleared and the display redrawn", (cleared, refreshed), ([("/st", T + 0.25)], [1]))
 check("the message says so", "CLOCK LOST is cleared" in msg, True)
 
@@ -44,7 +45,14 @@ ok, msg = cs.set_clock(str(T * 1000), run=lambda c: (calls.append(c) or (1, "Ope
 check("date refused: not ok, the RTC is not touched", (ok, len(calls), "Operation not permitted" in msg), (False, 1, True))
 def rtc_fails(cmd): return (0, "") if cmd[0] == "date" else (1, "no rtc")
 ok, msg = cs.set_clock(str(T * 1000), run=rtc_fails, clear_lost=clear, refresh=None)
-check("RTC not saved: set for now, and it says it won't survive a restart", (ok, "after a restart" in msg), (True, True))
+check("RTC not saved: reported as a problem (red), saying it won't survive a restart", (ok, "after a restart" in msg), (False, True))
+import clock_battery
+old_path = os.environ.get("PATH", "")
+os.environ["PATH"] = "/nonexistent"
+try:
+    check("hwclock is found even with cron's bare PATH", clock_battery.hwclock_cmd().endswith("hwclock"), True)
+finally:
+    os.environ["PATH"] = old_path
 
 check("offset: same", cs.format_offset(T, T + 1), "matches this phone")
 check("offset: behind", cs.format_offset(T - 3 * 3600 - 12 * 60, T), "3 h 12 min behind this phone")

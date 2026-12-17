@@ -1210,6 +1210,8 @@ def main():
     ap.add_argument("--state-dir", default=DEFAULT_STATE, help="folder for the lock and backups (ext4)")
     args = ap.parse_args()
 
+    # Started from cron (via Scheduler.py), whose PATH is only /usr/bin:/bin. Tools in sbin (hwclock) must be found.
+    os.environ["PATH"] = os.pathsep.join(p for p in (os.environ.get("PATH", ""), "/usr/sbin", "/sbin") if p)
     store = Store(args.dir, args.state_dir)
     server = None
     port = args.port or 80

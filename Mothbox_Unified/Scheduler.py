@@ -1616,7 +1616,7 @@ def clear_clock_lost_if_synced():
     """CLOCK LOST stays on the display until the time is set again."""
     try:
         if clock_battery.was_clock_lost(CONTROL_ROOT) and ntp_synced():
-            os.system("hwclock -w")                 # the RTC gets the good time too
+            clock_battery.save_time_to_rtc()        # the RTC gets the good time too (full path: cron's PATH has no sbin)
             clock_battery.clear_clock_lost(CONTROL_ROOT, time.time())
             log_ok("The clock was set from the network -- CLOCK LOST cleared.")
             return True
