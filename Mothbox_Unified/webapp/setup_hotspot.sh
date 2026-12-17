@@ -4,7 +4,7 @@
 # Run on a Mothbox (or the image master) as root, once:   sudo bash setup_hotspot.sh
 # It is safe to run again: each step checks first and only changes what is needed.
 #
-# One change outside this repository, both needed by the phone-config web app
+# Changes outside this repository, both needed by the phone-config web app
 # (Mothbox_Unified/webapp/README.md):
 #
 #  1. A hotspot name for each box.  /usr/bin/accesspopup hard-codes the name
@@ -14,7 +14,11 @@
 #     (Scheduler.py also changes the saved profile directly, so this only matters
 #     when accesspopup has to create the profile again.)
 #
-#  2. Cleanup only: an earlier test build added a hotspot DNS file that answered every
+#  2. The hotspot address.  accesspopup hard-codes 192.168.50.5 (gateway 192.168.50.254); the
+#     box is easier to find at 10.0.0.1. Both values are replaced in the script, so a profile it
+#     has to recreate gets the new address. (Scheduler.py also changes the saved profile at every boot.)
+#
+#  3. Cleanup only: an earlier test build added a hotspot DNS file that answered every
 #     name with the box (a "captive portal" for phones' internet checks). That idea was
 #     dropped -- the hotspot now has no special handling -- so this removes the file if
 #     an image master still has it.
@@ -48,7 +52,19 @@ if [ -f "$SCRIPT" ]; then
   bash -n "$SCRIPT" 2>/dev/null && ok "$SCRIPT still parses" || warn "$SCRIPT does not parse -- restore $SCRIPT.orig"
 fi
 
-echo "2. old captive-portal DNS file (removed if present)"
+echo "2. hotspot address 10.0.0.1"
+if [ ! -f "$SCRIPT" ]; then
+  warn "$SCRIPT not found -- nothing to patch"
+elif grep -q "192\.168\.50\." "$SCRIPT"; then
+  [ -f "$SCRIPT.orig" ] || cp "$SCRIPT" "$SCRIPT.orig"
+  sed -i -e 's/192\.168\.50\.254/10.0.0.254/g' -e 's/192\.168\.50\.5/10.0.0.1/g' "$SCRIPT"
+  if grep -q "192\.168\.50\." "$SCRIPT"; then warn "some 192.168.50.x address is still in $SCRIPT -- edit it by hand"
+  elif bash -n "$SCRIPT" 2>/dev/null; then did "patched $SCRIPT to 10.0.0.1"; else warn "$SCRIPT does not parse -- restore $SCRIPT.orig"; fi
+else
+  ok "$SCRIPT has no 192.168.50.x address left"
+fi
+
+echo "3. old captive-portal DNS file (removed if present)"
 if [ -f "$DNSFILE" ]; then
   rm -f "$DNSFILE" && did "removed $DNSFILE" || warn "could not remove $DNSFILE"
 else

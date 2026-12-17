@@ -133,6 +133,111 @@ def read_power():
                 sensor=p.get("sensor"), hw=mothbox_hw.get_hardware())
 
 
+# ----------------------------------------------------- what Diagnostics records
+# The same readings Diagnostics.py logs each session (scripts/read5V.py, readThrottled.py,
+# BoardTemp_ds18b20.py, readLightSensor.py), as functions, for the web Status page.
+
+W1_DIR = "/sys/bus/w1/devices"
+
+
+def read_5v():
+    """The Pi's own 5 V input (EXT5V_V from the power chip), or None."""
+    try:
+        import subprocess
+        out = subprocess.run(["vcgencmd", "pmic_read_adc"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return None
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("EXT5V_V") and "=" in line:
+            return _float(line.split("=", 1)[1].rstrip("V"))
+    return None
+
+
+def read_throttled():
+    """'0x0  (nothing since boot)' or what went wrong since boot (under-voltage, throttling), or None."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("readThrottled", os.path.join(HERE, "scripts", "readThrottled.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        value = mod.read_throttled()
+        return None if value is None else mod.describe(value).split(":", 1)[1].strip()
+    except Exception:
+        return None
+
+
+def parse_w1_slave(text):
+    """A DS18B20 w1_slave reading -> degrees C, or None if the CRC line isn't YES."""
+    lines = (text or "").splitlines()
+    if len(lines) < 2 or not lines[0].strip().endswith("YES"):
+        return None
+    pos = lines[1].find("t=")
+    milli = _float(lines[1][pos + 2:].strip()) if pos >= 0 else None
+    return None if milli is None else milli / 1000.0
+
+
+def _w1_temperatures(w1_dir=W1_DIR):
+    import glob
+    out = []
+    for dev in sorted(glob.glob(os.path.join(w1_dir, "28-*"))):
+        c = None
+        for _ in range(5):
+            try:
+                with open(os.path.join(dev, "w1_slave")) as f:
+                    c = parse_w1_slave(f.read())
+            except OSError:
+                c = None
+            if c is not None:
+                break
+            time.sleep(0.2)
+        out.append((os.path.basename(dev), c))
+    return out
+
+
+def read_temperatures(w1_dir=W1_DIR, settle_s=2.0, sleep=time.sleep):
+    """
+    [(sensor id, degrees C or None)] for every DS18B20 on the 1-Wire bus (the board's own, and any external
+    probes). On a Pro they sit behind the switched 3.3 V sensor rail: it is raised for the reading if it was
+    down, given settle_s (as Diagnostics.py waits), and put back. [] when there are none.
+    """
+    hw, raised = None, False
+    try:
+        import mothbox_hw as hw
+        if hw.is_pro() and not hw.rail_3v3_is_on():
+            hw.rail_3v3(True)
+            raised = True
+            sleep(settle_s)
+    except Exception:
+        hw = None
+    try:
+        return _w1_temperatures(w1_dir)
+    finally:
+        if raised:
+            try:
+                hw.rail_3v3(False)
+            except Exception:
+                pass
+
+
+def read_lux():
+    """Ambient light in lux (Pro light sensor), or None. mothbox_hw handles the sensor rail."""
+    try:
+        import mothbox_hw
+        return mothbox_hw.read_lux()
+    except Exception:
+        return None
+
+
+def lights_on():
+    """Names of the lights that are on right now (they light the light sensor too). [] if unknown."""
+    try:
+        import mothbox_hw
+        return [label for key, label in mothbox_hw.test_lights() if mothbox_hw.light_is_on(key)]
+    except Exception:
+        return []
+
+
 def alerts(state_dir=STATE_DIR):
     """The alert bar's messages, most important first."""
     out = []

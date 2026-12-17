@@ -110,13 +110,13 @@ check("no profile yet: left for accesspopup to create", any(c[2:3] == ["modify"]
 check("unwritable state dir: returns '' and does not raise", ni.apply_hotspot_name("x", "/proc/nope/x.txt", run=fake_run("", "")), "")
 
 # --- the Debug-mode network screen (QR codes)
-check("QR address is all capitals with a slash (compact alphanumeric QR)", ni.url_for("192.168.50.5", 80, qr=True), "HTTP://192.168.50.5/")
-check("printed address", ni.url_for("192.168.50.5"), "http://192.168.50.5")
+check("QR address is all capitals with a slash (compact alphanumeric QR)", ni.url_for("10.0.0.1", 80, qr=True), "HTTP://10.0.0.1/")
+check("printed address", ni.url_for("10.0.0.1"), "http://10.0.0.1")
 check("QR address with another port", ni.url_for("10.0.0.2", 8080, qr=True), "HTTP://10.0.0.2:8080/")
-hot_links = ni.build_links(ni.parse_nmcli_devices("wlan0:wifi:connected:AccessPopup\n"), {"wlan0": "192.168.50.5"})
+hot_links = ni.build_links(ni.parse_nmcli_devices("wlan0:wifi:connected:AccessPopup\n"), {"wlan0": "10.0.0.1"})
 scr = ni.network_screen(hot_links, 80, lookup=lambda p: "mothbox-nastyMara")
-check("hotspot screen", scr, dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://192.168.50.5",
-                                  qr_url="HTTP://192.168.50.5/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;"))
+check("hotspot screen", scr, dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://10.0.0.1",
+                                  qr_url="HTTP://10.0.0.1/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;"))
 cli = ni.network_screen(links, 80, lookup=lambda p: "FieldNet")
 check("a saved network never gets a join-wifi QR (it would need its password)", "qr_wifi" in cli, False)
 check("saved network screen names the network", (cli["kind"], cli["network"]), ("wifi", "FieldNet"))
@@ -138,6 +138,29 @@ check("pause asks systemd to stop the AccessPopup timer",
 each_seen = []
 ni.watch(lambda: None, current=lambda: "A 1", sleep=lambda s: None, max_checks=2, each=each_seen.append)
 check("watch runs `each` after every poll", each_seen, ["A 1", "A 1"])
+
+# ---- hotspot address
+calls.clear()
+def fake_addr(ssid, addr, active):
+    def run(cmd):
+        calls.append(cmd)
+        if cmd[:3] == ["nmcli", "-g", "802-11-wireless.ssid"]: return ssid + "\n"
+        if cmd[:3] == ["nmcli", "-g", "ipv4.addresses"]: return addr + "\n"
+        if "--active" in cmd: return active
+        return ""
+    return run
+check("old address replaced", ni.apply_hotspot_address(run=fake_addr("mothboxwifi", "192.168.50.5/24", "AccessPopup\n")), True)
+check("modify sets 10.0.0.1/24 and clears the gateway", ["nmcli", "connection", "modify", "AccessPopup", "ipv4.addresses", "10.0.0.1/24", "ipv4.gateway", ""] in calls, True)
+check("hotspot that is up is brought up again", ["nmcli", "connection", "up", "AccessPopup"] in calls, True)
+calls.clear()
+check("already right: untouched", (ni.apply_hotspot_address(run=fake_addr("x", "10.0.0.1/24", "AccessPopup\n")), any(c[2:3] == ["modify"] for c in calls)), (False, False))
+calls.clear()
+check("no profile yet: untouched", (ni.apply_hotspot_address(run=fake_addr("", "", "")), any(c[2:3] == ["modify"] for c in calls)), (False, False))
+calls.clear()
+ni.apply_hotspot_address(run=fake_addr("x", "192.168.50.5/24", "Radio snack\n"))
+check("not up: changed but not brought up", (["nmcli", "connection", "up", "AccessPopup"] in calls, any(c[2:3] == ["modify"] for c in calls)), (False, True))
+def boom(cmd): raise OSError("no nmcli")
+check("no nmcli: returns False, does not raise", ni.apply_hotspot_address(run=boom), False)
 
 if failures:
     print(f"\n{failures} check(s) FAILED")

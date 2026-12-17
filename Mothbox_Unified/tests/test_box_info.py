@@ -61,6 +61,19 @@ check("bare box: unknown battery, default name", (bare["battery_pct"], bare["nam
 import display_render
 check("a bare box still renders", display_render.render_status(bare).size, (250, 122))
 
+# --- 1-Wire temperature probes (DS18B20), as Diagnostics reads them
+GOOD = "72 01 4b 46 7f ff 0e 10 57 : crc=57 YES\n72 01 4b 46 7f ff 0e 10 57 t=23125\n"
+check("a good reading", bi.parse_w1_slave(GOOD), 23.125)
+check("a CRC failure is no reading", bi.parse_w1_slave(GOOD.replace("YES", "NO")), None)
+check("junk is no reading", (bi.parse_w1_slave(""), bi.parse_w1_slave("x\nno t here")), (None, None))
+w1 = os.path.join(tmp, "w1"); os.makedirs(os.path.join(w1, "28-000001")); os.makedirs(os.path.join(w1, "28-000002"))
+os.makedirs(os.path.join(w1, "w1_bus_master1"))
+open(os.path.join(w1, "28-000001", "w1_slave"), "w").write(GOOD)
+open(os.path.join(w1, "28-000002", "w1_slave"), "w").write(GOOD.replace("YES", "NO"))
+check("every probe is listed, a bad one as None; the bus master is not a probe",
+      bi._w1_temperatures(w1), [("28-000001", 23.125), ("28-000002", None)])
+check("no probes: []", bi._w1_temperatures(os.path.join(tmp, "nope")), [])
+
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:
     print(f"\n{failures} check(s) FAILED")

@@ -2192,6 +2192,11 @@ try:
     log_info(f"Hotspot name: {net_info.apply_hotspot_name(_box_name) or '(could not be set)'}")
 except Exception as e:
     log_warn(f"Could not set the hotspot name ({e})")
+try:
+    if net_info.apply_hotspot_address():
+        log_info(f"Hotspot address set to {net_info.HOTSPOT_IP}")
+except Exception as e:
+    log_warn(f"Could not set the hotspot address ({e})")
 
 configure_wifi_for_mode(mode)
 

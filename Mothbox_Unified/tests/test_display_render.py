@@ -73,18 +73,23 @@ check("an alert still wins the footer over the network address",
       == status(alerts=["CAMERA DISCONNECTED"]).tobytes(), True)
 
 # --- Debug mode network screen (QR codes) ----------------------------------
-HOT = dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://192.168.50.5",
-           qr_url="HTTP://192.168.50.5/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;")
+HOT = dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://10.0.0.1",
+           qr_url="HTTP://10.0.0.1/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;")
 dbg = dict(display_mock.BASE, mode="DEBUG")
 for label, net in (("hotspot", HOT), ("saved wifi", dict(HOT, kind="wifi", qr_wifi=None)),
                    ("cable", dict(HOT, kind="wired", network="LAN cable", qr_wifi=None)),
                    ("waiting", dict(state="waiting")), ("off", dict(state="off")), ("nothing", None)):
     img = r.render_network(dbg, net)
     check(f"network screen ({label}): 250x122 1-bit", (img.size, img.mode), ((250, 122), "1"))
-q_url = r.qr_image("HTTP://192.168.50.5/")
+q_url = r.qr_image("HTTP://10.0.0.1/")
 check("the all-caps address is the smallest QR (21 modules) at 4 px a module", q_url.size, (84, 84))
 check("the longest hotspot name still fits at 3 px a module",
       r.qr_image("WIFI:T:nopass;S:mothbox-" + "x" * 24 + ";;").size, (87, 87))
+lf_ = r.font("label")
+def footer_text_px(img):
+    return img.crop((40, 111, 190, 122)).tobytes()
+check("hotspot screen: the footer says CURRENT WIFI and the network (changes with the name)",
+      footer_text_px(r.render_network(dbg, HOT)) != footer_text_px(r.render_network(dbg, dict(HOT, network="mothbox-other"))), True)
 check("an alert still shows on the network screen", black(r.render_network(dict(dbg, alerts=["CLOCK BATTERY LOW"]), HOT), 248, 119), True)
 try:
     import cv2, numpy as np

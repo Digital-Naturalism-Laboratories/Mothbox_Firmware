@@ -113,8 +113,8 @@ def link_label(link, lookup=ssid_of):
 
 def url_for(ip, port=80, qr=False):
     """
-    The address to open. For the e-ink text: 'http://192.168.50.5' (':8080' only when not 80).
-    For a QR code (qr=True): 'HTTP://192.168.50.5/' -- all capitals, so the QR code can use
+    The address to open. For the e-ink text: 'http://10.0.0.1' (':8080' only when not 80).
+    For a QR code (qr=True): 'HTTP://10.0.0.1/' -- all capitals, so the QR code can use
     its compact alphanumeric mode (digits, capitals and a few symbols: 5.5 bits a character
     instead of 8). That is a smaller grid with bigger squares in the same space, which scans
     more reliably off a small e-ink panel. Browsers treat the scheme case-insensitively.
@@ -150,7 +150,7 @@ def web_port(path=PORT_FILE):
 def footer_text(links, port=80, lookup=ssid_of):
     """
     Short text for the e-ink footer, e.g. 'FieldNet http://192.168.1.5' or
-    'mothbox-nastyMara http://192.168.50.5'. '' when there is no address. Wifi shows the
+    'mothbox-nastyMara http://10.0.0.1'. '' when there is no address. Wifi shows the
     network's real name (what the phone sees), not the NetworkManager profile name. A port
     other than 80 is appended (the server only uses another one when started by hand).
     """
@@ -172,8 +172,8 @@ def network_screen(links, port, lookup=ssid_of):
       state    'off' (the web app is not running) | 'waiting' (no address yet) | 'ready'
       kind     'hotspot' | 'wifi' | 'wired'
       network  the network to join ('mothbox-nastyMara', 'FieldNet', 'LAN cable')
-      url      'http://192.168.50.5'          (printed)
-      qr_url   'HTTP://192.168.50.5/'         (the QR code)
+      url      'http://10.0.0.1'          (printed)
+      qr_url   'HTTP://10.0.0.1/'         (the QR code)
       qr_wifi  'WIFI:T:nopass;S:...;;'        (hotspot only: the box's own open network.
                Never for a saved network -- that would put its password on the screen)
     """
@@ -266,6 +266,47 @@ def apply_hotspot_name(name, ssid_file=SSID_FILE, run=None):
     except Exception:
         pass
     return ssid
+
+
+# ------------------------------------------------------------- hotspot address
+#
+# The hotspot used to sit at 192.168.50.5. 10.0.0.1 is shorter to type and remember. The same on
+# every box: each hotspot is its own network, and a phone joins one at a time. The accesspopup
+# script only uses its own value when it has to create the profile again (webapp/setup_hotspot.sh
+# patches that too); apply_hotspot_address() fixes the saved profile at every boot.
+
+HOTSPOT_IP = "10.0.0.1"
+HOTSPOT_PREFIX = 24
+
+
+def apply_hotspot_address(ip=HOTSPOT_IP, run=None):
+    """
+    Make the saved hotspot profile use `ip`/24 (the box itself is the only host that needs to know
+    the gateway: the hotspot has no uplink, so no gateway is set). Called by Scheduler.py at boot;
+    never raises. Does nothing when the address is already right, or when there is no profile yet.
+    A hotspot that is up is brought up again so phones get the new address (once, after an update).
+    Returns True if the profile was changed.
+    """
+    want = f"{ip}/{HOTSPOT_PREFIX}"
+
+    def sh(cmd):
+        if run:
+            return run(cmd)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+
+    try:
+        if not sh(["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", HOTSPOT_PROFILE]).strip():
+            return False                     # no profile yet: accesspopup creates it with its own (patched) address
+        saved = sh(["nmcli", "-g", "ipv4.addresses", "connection", "show", HOTSPOT_PROFILE]).strip()
+        if saved == want:
+            return False
+        sh(["nmcli", "connection", "modify", HOTSPOT_PROFILE, "ipv4.addresses", want, "ipv4.gateway", ""])
+        active = sh(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"]).splitlines()
+        if HOTSPOT_PROFILE in [a.strip() for a in active]:
+            sh(["nmcli", "connection", "up", HOTSPOT_PROFILE])
+        return True
+    except Exception:
+        return False
 
 
 RESCAN_TIMER = "AccessPopup.timer"   # AccessPopup's every-2-minutes "is a saved network in range?" check

@@ -55,6 +55,7 @@ Image.new("RGB", (1200, 800), (30, 60, 200)).save(p, "JPEG")
 print("Image saved to " + p)
 ''')
 debug_mode = [True]
+clock_calls = []
 lights_off_calls = []
 cam = take_test_photo.TestPhoto(script=fake_cam, log_path=os.path.join(ldir, "TestPhoto_log.txt"),
                                 allowed=lambda: (True, "") if debug_mode[0] else (False, "Test photos only work in Debug mode. This box is in Active mode."),
@@ -71,8 +72,11 @@ class FakeBoard:
 board = FakeBoard()
 lights_test = light_test.LightTest(hw=board, allowed=lambda: (True, "") if debug_mode[0] else (False, "The light test only works in Debug mode."),
                                    busy=lambda: cam.status()["state"] == "running")
+import box_status
+box_status.read_sensors = lambda: dict(at=time.time(), lux=4.0, temps=[], v5=5.1, throttled=None, lights_on=[])   # no real sensors here
 server = wc.make_server(wc.Store(cust, state), 0, host="127.0.0.1", photos=photo_browser.Photos([pdir], os.path.join(tmp, "thumbs")),
-                        logs=log_browser.Logs(ldir), testphoto=cam, lighttest=lights_test)
+                        logs=log_browser.Logs(ldir), testphoto=cam, lighttest=lights_test,
+                        set_clock=lambda ms, state_dir=None: (clock_calls.append(ms) or (True, "The box's clock is set to this phone's time.")))
 port = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{port}"
@@ -102,6 +106,8 @@ with open(os.path.join(state, "name.txt"), "w") as f: f.write("name=TestMoth\n")
 st_code, st_html = req("GET", "/status")
 check("status page", st_code, 200)
 check("status page shows the box name and the sections", all(w in st_html for w in ("TestMoth", "Schedule", "Storage", "Network")), True)
+check("status page shows the sensors, the clock and the hardware (what Diagnostics records)",
+      all(w in st_html for w in ("Sensors", "4 lux", "Pi 5 V input", "Clock chip", "Hardware and GPS")), True)
 check("status page links home", 'href="/"' in st_html, True)
 check("home links to the status page", "/status" in req("GET", "/")[1], True)
 import json as _json
@@ -231,6 +237,29 @@ check("outside Debug mode the page explains, with no buttons", ("only works in D
 rawpost("/lights/A1")
 check("..and a press from a stale page switches nothing", board.on, set())
 debug_mode[0] = True
+
+# --- the clock
+check("home links to the clock page", "/clock" in req("GET", "/")[1], True)
+check("home carries the box's time for the browser to compare (banner hidden until it differs)",
+      ('id="clockwarn"' in req("GET", "/")[1], 'data-box="' in req("GET", "/")[1], 'id="clockwarn" class="card" hidden' in req("GET", "/")[1]), (True, True, True))
+c, h = req("GET", "/clock")
+check("clock page shows the box's time and the button", (c, 'id="boxt"' in h, 'action="/clock"' in h, "this phone's time" in h), (200, True, True, True))
+check("GET never sets the clock", clock_calls, [])
+def postform(path, fields):
+    body = "&".join(f"{k}={v}" for k, v in fields.items()).encode()
+    c = _hc.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", path, body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/x-www-form-urlencoded"})
+    r = c.getresponse(); b = r.read().decode(); c.close(); return r.status, b
+c, h = postform("/clock", {"ms": "1800000000000", "off": str(time.localtime().tm_gmtoff // 60), "tz": "Test/Zone"})
+check("the button sets the clock from the phone's time and says so", (c, clock_calls, "clock is set" in h), (200, ["1800000000000"], True))
+check("same zone as the box: no zone warning", "but the box is set to" in h, False)
+c, h = postform("/clock", {"ms": "1800000000000", "off": str(time.localtime().tm_gmtoff // 60 + 60), "tz": "Other/Zone"})
+check("a phone in another zone gets a warning (the clock is still set)", ("Other/Zone" in h, "but the box is set to" in h, len(clock_calls)), (True, True, 2))
+os.makedirs(state, exist_ok=True)
+open(os.path.join(state, "clock_battery.txt"), "w").write("clock_lost=1\nsetting=rechargeable\n")
+check("CLOCK LOST: the clock page says so", "CLOCK LOST" in req("GET", "/clock")[1], True)
+check("..and the home banner is marked to show", 'data-lost="1"' in req("GET", "/")[1], True)
+os.remove(os.path.join(state, "clock_battery.txt"))
 check("status page never shows a secret", "hunter2" in st_html + req("GET", "/status.json")[1], False)
 check("camera editor served", req("GET", "/camera_settings_editor.html")[0], 200)
 check("settings editor served", req("GET", "/mothbox_settings_editor.html")[0], 200)

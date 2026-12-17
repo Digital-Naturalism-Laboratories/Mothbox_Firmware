@@ -71,6 +71,20 @@ check("binary junk is shown without crashing, NULs removed", ("\x00" in b["text"
 check("show-earlier steps up and stops", (L.more_kb(100), L.more_kb(lb.MAX_KB), L.more_kb(1000)), (400, None, lb.MAX_KB))
 
 shutil.rmtree(tmp, ignore_errors=True)
+# --- downloads send exactly the size announced, even while the log grows
+import io
+sys.path.insert(0, ROOT)
+import web_config as wc
+class Growing(io.BytesIO):
+    """A log someone keeps appending to while it is read."""
+    def read(self, n=-1):
+        b = super().read(n)
+        pos = self.tell(); self.seek(0, 2); self.write(b"more\n" * 10); self.seek(pos)
+        return b
+src, out = Growing(b"x" * 200_000), io.BytesIO()
+check("a growing log: exactly the announced bytes are sent", (wc.copy_exactly(src, out, 200_000), len(out.getvalue())), (200_000, 200_000))
+check("a log that shrank: copies what is there and says so", wc.copy_exactly(io.BytesIO(b"abc"), io.BytesIO(), 10), 3)
+
 if failures:
     print(f"\n{failures} check(s) FAILED")
     sys.exit(1)

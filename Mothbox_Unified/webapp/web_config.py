@@ -17,6 +17,7 @@ address (shown on the e-ink footer) and gets:
     /photos/..., /img/...            the photos (photo_browser.py)
     /logs/...                        the log files (log_browser.py)
     /testphoto, /lights              Debug mode: a test photo, the light test (POST acts)
+    /clock                           the box's clock next to the phone's; POST sets it from the phone
     /pin, /login, /logout            the optional PIN
     /static/*.png, /apple-touch-icon.png, /manifest.webmanifest
                                      icons for a phone's home screen (no sign-in)
@@ -72,6 +73,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))          # .../Mothbox/webapp
 PARENT = os.path.dirname(HERE)                             # .../Mothbox: net_info, display_render, mothbox_paths ...
 sys.path.insert(0, PARENT)
 sys.path.insert(0, HERE)
+import clock_sync
 import light_test
 import log_browser
 import photo_browser
@@ -367,6 +369,7 @@ SECTIONS = {             # section -> (breadcrumb label, link, accent colour)
     "home":     ("Home", "/", "#5b2a86"),
     "settings": ("Settings", None, "#3f7d5c"),
     "status":   ("Status", "/status", "#2b5c8a"),
+    "clock":    ("Clock", "/clock", "#1f6f78"),
     "photos":   ("Photos", "/photos", "#8a5a12"),
     "logs":     ("Logs", "/logs", "#4f5b66"),
     "test":     ("Tests", None, "#a5361f"),
@@ -467,7 +470,20 @@ def card(href, title, sub, section, method="get"):
     return f'<a class="card" style="--c:{c}" href="{href}">{title}<small>{sub}</small></a>'
 
 
-def home_page(name="", pin_on=False):
+# The box's clock, compared with the phone's in the browser: a banner when they differ by more than 2 minutes.
+CLOCK_CHECK_JS = """<script>(function(){var b=document.getElementById("clockwarn");if(!b)return;
+var off=(+b.dataset.box)-Date.now()/1000;if(Math.abs(off)>120||b.dataset.lost=="1"){b.hidden=false;}})();</script>"""
+
+
+def clock_banner(box_s, lost=False):
+    """Hidden unless the box's clock is lost, or 2+ minutes off this phone's (checked in the browser)."""
+    return (f'<a id="clockwarn" class="card" hidden data-box="{box_s:.0f}" data-lost="{1 if lost else 0}" '
+            f'style="--c:#b3261e" href="/clock"><b>The box\'s clock is wrong</b>'
+            f'<small>{"It lost power (CLOCK LOST). " if lost else "It is more than 2 minutes off this phone. "}'
+            f'Tap to set it from this phone.</small></a>')
+
+
+def home_page(name="", pin_on=False, box_s=None, clock_lost=False):
     net = ""
     try:
         import net_info
@@ -481,6 +497,7 @@ def home_page(name="", pin_on=False):
                 "<b>No PIN</b>: anyone on this network can change the settings. Set one here.")
     return page("Mothbox", f"""
 <h1>Mothbox {html.escape(name)}</h1>
+{clock_banner(time.time() if box_s is None else box_s, clock_lost)}
 <h2>Set up</h2>
 {card("/mothbox_settings_editor.html", "Mothbox settings", "Name, schedule, time zone, power, wifi, cloud upload", "settings")}
 {card("/camera_settings_editor.html", "Camera settings", "Focus, exposure, calibration, image format", "settings")}
@@ -488,6 +505,7 @@ def home_page(name="", pin_on=False):
 {card("/status", "Status", "What the box is doing: mode, schedule, battery, storage, alerts", "status")}
 {card("/testphoto", "Take a test photo", "One photo now, shown here, to check the view and focus (Debug mode)", "test")}
 {card("/lights", "Light test", "Switch each light on and off by itself (Debug mode)", "test")}
+{card("/clock", "Clock", "The box's time next to this phone's; set it from this phone", "clock")}
 <h2>Look back</h2>
 {card("/photos", "Photos", "Browse the nights, see and download photos", "photos")}
 {card("/logs", "Logs", "Read or download the box's log files", "logs")}
@@ -495,7 +513,8 @@ def home_page(name="", pin_on=False):
 {card("/pin", "Web app PIN", pin_line, "pin")}
 {card("/logout", "Sign out", "Sign this phone out", "pin", method="post") if pin_on else ""}
 <p class="hint net">{net}</p>
-<p class="hint">Tip: add this page to your phone's home screen. On the box's own hotspot it is always at the same address.</p>""")
+<p class="hint">Tip: add this page to your phone's home screen. On the box's own hotspot it is always at the same address.</p>""",
+                head=CLOCK_CHECK_JS)
 
 
 def status_page(st):
@@ -645,6 +664,50 @@ def lights_page(lights, available, why, seconds_left=None, message=""):
     return page("Light test", f'<h1>Light test</h1>{body}', head=head, section="test", crumbs=[("Light test", None)])
 
 
+def clock_page(box_s, box_zone, lost, ntp, mode, message="", bad=False, zone_note=""):
+    """
+    The box's clock next to this phone's, live (a few lines of JavaScript), and the button that sets the box
+    from the phone. The phone's time is put into the form when the button is pressed, so it is the exact time.
+    """
+    when = time.strftime("%a %d %b %Y, %H:%M:%S", time.localtime(box_s))
+    msg = f'<p class="msg {"bad" if bad else "good"}">{html.escape(message)}</p>' if message else ""
+    note = f'<p class="msg bad">{html.escape(zone_note)}</p>' if zone_note else ""
+    lost_line = ('<p class="msg bad"><b>CLOCK LOST:</b> the clock chip lost power (a dead or missing coin cell), so the '
+                 'box\'s time is wrong and so is its schedule. Set it from this phone.</p>' if lost else "")
+    ntp_line = ('<p class="hint">This box also has network time (the internet), which keeps it exact and will '
+                'correct anything set here.</p>' if ntp else "")
+    restart = ("" if str(mode).upper() == "DEBUG" else
+               '<p class="hint">A session may already have worked out its times with the old clock: restart the box '
+               'after setting it.</p>')
+    return page("Mothbox clock", f"""
+<h1>Clock</h1>{msg}{note}{lost_line}
+<table>
+<tr><th>The box</th><td id="boxt" data-box="{box_s:.3f}">{html.escape(when)} <small>({html.escape(box_zone)})</small></td></tr>
+<tr><th>This phone</th><td id="phonet">(needs JavaScript)</td></tr>
+<tr><th>Difference</th><td id="diff">?</td></tr>
+</table>
+<form method="post" action="/clock" id="setform">
+ <input type="hidden" name="ms" id="ms"><input type="hidden" name="off" id="off"><input type="hidden" name="tz" id="tz">
+ <button class="go">Set the box's clock to this phone's time</button>
+</form>
+<p class="hint">Only press this if this phone's clock is right (phones set themselves from the mobile network).</p>
+{ntp_line}{restart}
+<script>(function(){{
+ var loaded=Date.now(), box=+document.getElementById("boxt").dataset.box*1000;
+ function fmt(d){{var a=Math.round(Math.abs(d)/1000);if(a<=2)return "the same (within 2 s)";
+  var h=Math.floor(a/3600),m=Math.floor(a%3600/60),s=a%60;
+  return (h?h+" h "+m+" min":m?m+" min "+s+" s":s+" s")+(d<0?" behind":" ahead of")+" this phone";}}
+ function tick(){{var now=Date.now(),b=box+(now-loaded);
+  document.getElementById("phonet").textContent=new Date(now).toLocaleString();
+  document.getElementById("diff").textContent="The box is "+fmt(b-now);}}
+ tick();setInterval(tick,1000);
+ document.getElementById("setform").addEventListener("submit",function(){{
+  document.getElementById("ms").value=Date.now();
+  document.getElementById("off").value=-new Date().getTimezoneOffset();
+  try{{document.getElementById("tz").value=Intl.DateTimeFormat().resolvedOptions().timeZone||"";}}catch(e){{}}}});
+}})();</script>""", section="clock", crumbs=[("Clock", None)])
+
+
 def log_page(item, t, more_kb):
     n = quote(item["name"], safe="")
     if t["cut"]:
@@ -766,12 +829,28 @@ def session_cookie(token):
 
 def safe_next(path):
     """Only ever send people back to one of our own pages."""
-    if path in PAGES or path in ("/", "/pin", "/status", "/testphoto", "/lights"):
+    if path in PAGES or path in ("/", "/pin", "/status", "/testphoto", "/lights", "/clock"):
         return path
     return path if path.startswith(("/photos", "/logs")) and "//" not in path and "\\" not in path and ".." not in path else "/"
 
 
 # --------------------------------------------------------------------- server
+
+def copy_exactly(src, dst, n, chunk=64 * 1024):
+    """
+    Copy exactly n bytes (the Content-Length already sent), never more: a log is often still being
+    written while it downloads, and bytes past the announced length would corrupt the response.
+    Returns how many were copied (fewer only if the file shrank meanwhile).
+    """
+    done = 0
+    while done < n:
+        b = src.read(min(chunk, n - done))
+        if not b:
+            break
+        dst.write(b)
+        done += len(b)
+    return done
+
 
 def browser_of(user_agent):
     """'Firefox/133.0', 'Chrome/120', 'Android-captive-portal-check'... from a User-Agent, for the log."""
@@ -783,7 +862,7 @@ def browser_of(user_agent):
     return (ua[:25] or "no-UA").replace(" ", "_")
 
 
-def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=None):
+def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=None, set_clock=None):
     logs = logs or log_browser.Logs(log_browser.LOG_DIR)
     testphoto = testphoto or take_test_photo.TestPhoto(camera_csv=store.path("camera_settings.csv"))
     photos = photos or photo_browser.Photos(PHOTO_ROOTS, os.path.join(store.state, "thumbs"))
@@ -791,6 +870,7 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
     lighttest = lighttest or light_test.LightTest(
         busy=lambda: testphoto.status()["state"] == "running" or take_test_photo._default_running())
     _box_name_source[0] = lambda: _box_name(store)
+    set_clock = set_clock or clock_sync.set_clock
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
 
@@ -829,14 +909,16 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
             except OSError:
                 return self._send(404, "File missing on the box")
             with f:
+                size = os.fstat(f.fileno()).st_size
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+                self.send_header("Content-Length", str(size))
                 self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
                 if download:
                     self.send_header("Content-Disposition", 'attachment; filename="%s"' % download.replace('"', ""))
                 self.end_headers()
-                shutil.copyfileobj(f, self.wfile, 64 * 1024)
+                if copy_exactly(f, self.wfile, size) < size:
+                    self.close_connection = True      # it shrank (a log trimmed mid-download): end it, don't hang
 
         def _photo_route(self, path):
             """/photos, /photos/<night>, /photos/<night>/<photo>, /img/<kind>/<night>/<photo>. True if handled."""
@@ -900,7 +982,14 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
 
         # ---- GET pages (signed in already): URL path -> handler(self, pin_on)
         def _home(self, pin_on):
-            self._html(200, home_page(_box_name(store), pin_on))
+            self._html(200, home_page(_box_name(store), pin_on, time.time(), _clock_lost(store)))
+
+        def _clock(self, pin_on, message="", bad=False, zone_note=""):
+            import box_info
+            zone = box_info.read_control(store.state, "timezone.txt", "timezone", "") or time.strftime("%Z")
+            mode = box_info.read_control(store.state, "mode.txt", "mode", "")
+            self._html(200, clock_page(time.time(), zone, _clock_lost(store), clock_sync.clock_battery.ntp_synced(),
+                                       mode, message, bad, zone_note))
 
         def _pin(self, pin_on):
             self._html(200, pin_page(pin_on))
@@ -990,7 +1079,7 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
                     ok, msg = False, f"could not switch the light: {e}"
                 print(f"[web_config] light test: {msg}", flush=True)
                 return self._redirect("/lights")
-            if path not in ("/login", "/logout", "/pin", "/testphoto"):
+            if path not in ("/login", "/logout", "/pin", "/testphoto", "/clock"):
                 return self._send(404, "Not found")
             if path == "/testphoto":                      # the button: no form fields, but the same sign-in as everything else
                 try:
@@ -1007,6 +1096,12 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
             try:
                 if path == "/login":
                     return self._post_login(form)
+                if path == "/clock":
+                    if not self._authed():
+                        return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
+                    ok, msg = set_clock(form.get("ms"), state_dir=store.state)
+                    note = clock_sync.zone_warning(form.get("off"), form.get("tz", "")) if ok else ""
+                    return self._clock(bool(auth.pin()), msg, not ok, note)
                 if path == "/logout":
                     auth.end_sessions(auth.token_from(self.headers.get("Cookie")))
                     return self._redirect("/login" if auth.pin() else "/", (("Set-Cookie", session_cookie(None)),))
@@ -1080,8 +1175,15 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
 
     ROUTES = {"/": Handler._home, "/index.html": Handler._home, "/pin": Handler._pin,
               "/status": Handler._status, "/status.json": Handler._status_json, "/testphoto": Handler._testphoto,
-              "/lights": Handler._lights}
+              "/lights": Handler._lights, "/clock": Handler._clock}
     return Handler
+
+
+def _clock_lost(store):
+    try:
+        return clock_sync.clock_battery.was_clock_lost(store.state)
+    except Exception:
+        return False
 
 
 def _box_name(store):
@@ -1096,8 +1198,8 @@ def _box_name(store):
         return ""
 
 
-def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None, testphoto=None, lighttest=None):
-    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs, testphoto, lighttest))
+def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None, testphoto=None, lighttest=None, set_clock=None):
+    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs, testphoto, lighttest, set_clock))
 
 
 def main():

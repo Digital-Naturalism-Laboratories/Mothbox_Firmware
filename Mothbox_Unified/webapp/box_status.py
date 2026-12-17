@@ -31,6 +31,7 @@ from box_info import read_control, read_settings, battery_percent, count_photos,
 
 CACHE_PHOTOS_S = 120                    # os.walk over thousands of photos is slow on an SD card
 CACHE_POWER_S = 10
+CACHE_SENSORS_S = 60                    # the light sensor and 1-Wire probes take a few seconds (and raise the sensor rail)
 UNKNOWN = "?"
 
 _cache = {}
@@ -112,13 +113,110 @@ def network_rows():
     return rows or [["Network", "not connected"]]
 
 
+def _photo_running():
+    try:
+        import subprocess
+        return subprocess.run(["pgrep", "-f", "Mothbox/TakePhoto.py"], capture_output=True, timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
+def read_sensors(now=None, photo_running=_photo_running):
+    """
+    What Diagnostics.py records, read now (cached CACHE_SENSORS_S): light, temperatures, the Pi's 5 V
+    input and its under-voltage flags. While a photo is being taken the slow sensors are left alone
+    (they share the sensor rail with the camera's light check) and the last reading is shown, marked busy.
+    """
+    now = time.monotonic() if now is None else now
+    hit = _cache.get("sensors")
+    if hit and now - hit[0] < CACHE_SENSORS_S:
+        return hit[1]
+    if photo_running():
+        old = dict(hit[1]) if hit else {}
+        old["busy"] = True
+        return old
+    out = dict(at=time.time(), busy=False)
+    for key, fn in (("lux", box_info.read_lux), ("temps", box_info.read_temperatures), ("v5", box_info.read_5v),
+                    ("throttled", box_info.read_throttled), ("lights_on", box_info.lights_on)):
+        try:
+            out[key] = fn()
+        except Exception as e:
+            print(f"[box_status] {key}: {e}", flush=True)
+            out[key] = None
+    _cache["sensors"] = (now, out)
+    return out
+
+
+def sensor_rows(sensors, hw):
+    rows = []
+    lux = sensors.get("lux")
+    if lux is not None:
+        lit = sensors.get("lights_on") or []
+        rows.append(["Light sensor", f"{lux:g} lux" + (f" (with the box's own lights on: {', '.join(lit)})" if lit else "")])
+    else:
+        rows.append(["Light sensor", "none on a DIY" if hw == "diy" else "no reading"])
+    temps = sensors.get("temps") or []
+    if not temps:
+        rows.append(["Temperature probes", "none found"])
+    for sensor_id, c in temps:
+        label = "Board temperature" if len(temps) == 1 else f"Temperature {sensor_id}"
+        rows.append([label, "no reading" if c is None else f"{c:.1f} °C"])
+    temp = cpu_temp_c()
+    if temp is not None:
+        rows.append(["CPU temperature", f"{temp:.0f} °C"])
+    if sensors.get("at"):
+        rows.append(["Read at", time.strftime("%H:%M:%S", time.localtime(sensors["at"])) +
+                     (" (a photo is being taken: these are from before it)" if sensors.get("busy") else "")])
+    return rows
+
+
+def clock_rows(state_dir, now, utc):
+    import clock_battery
+    st = clock_battery.read_status(state_dir)
+    rows = [["Time", time.strftime("%d %b %Y %H:%M:%S", time.localtime(now)) + f" (UTC{utc})"]]
+    rows.append(["Clock chip", "LOST POWER: set the time on the Clock page" if st.get("clock_lost") == "1" else "keeping time"])
+    cell = st.get("cell_v")
+    if cell:
+        kind = {"unset": "type not set"}.get(st.get("setting"), st.get("setting") or "")
+        charging = st.get("charging_uv") not in (None, "", "0")
+        rows.append(["Coin cell", f"{cell} V, {kind}" + (", charging" if charging else "")])
+    try:
+        rows.append(["Network time", "yes (internet)" if clock_battery.ntp_synced() else "no (no internet)"])
+    except Exception:
+        pass
+    return rows
+
+
+def hardware_rows(state_dir, settings, hw):
+    rows = []
+    # What Scheduler.py found at this boot (mothbox_hw.detect_hardware caches it in hardware.txt): read the
+    # file, never probe the I2C bus again from here.
+    info = {k: read_control(state_dir, "hardware.txt", k, "")
+            for k in ("hardware", "detected_by", "voltage_sensor", "light_sensor", "i2c_found")}
+    rows.append(["Board", f"{(hw or info.get('hardware') or UNKNOWN).upper()}" +
+                 (f" (found by {info['detected_by']})" if info.get("detected_by") else "")])
+    for key, label in (("voltage_sensor", "Voltage sensor"), ("light_sensor", "Light sensor chip")):
+        if info.get(key):
+            rows.append([label, info[key]])
+    if info.get("i2c_found"):
+        rows.append(["I2C devices", str(info["i2c_found"]).strip("[]").replace("'", "")])
+    gps_on = str(settings.get("gps", "")).strip().lower() in ("true", "1", "yes", "on")
+    rows.append(["GPS module", "on" if gps_on else "off (gps setting)"])
+    lat, lon = read_control(state_dir, "lat.txt", "lat"), read_control(state_dir, "lon.txt", "lon")
+    rows.append(["Location", dr.format_gps(lat, lon) or "not set"])
+    fix = read_control(state_dir, "gpstime.txt", "gpstime", "")
+    if gps_on:
+        rows.append(["Last GPS time", dr.format_when(_float(fix)) or "never"])
+    return rows
+
+
 READ = object()                         # 'read it for real' (None means 'not known')
 
 
-def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=READ):
+def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=READ, sensors=READ):
     """
-    The whole status. `power`, `photos` and `drives` can be passed in (tests); otherwise they are read,
-    cached. `now` is epoch seconds.
+    The whole status. `power`, `photos`, `drives` and `sensors` can be passed in (tests); otherwise they are
+    read, cached. `now` is epoch seconds.
     """
     now = time.time() if now is None else now
     ctl = lambda name, key, default="": read_control(state_dir, name, key, default)
@@ -143,6 +241,13 @@ def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=RE
             power_rows.append(["Battery", f"{pct:.0f} %"])
     else:
         power_rows.append(["Input voltage", "no reading"])
+    if sensors is READ:
+        sensors = read_sensors()
+    sensors = sensors or {}
+    if sensors.get("v5") is not None:
+        power_rows.append(["Pi 5 V input", f"{sensors['v5']:.2f} V"])
+    if sensors.get("throttled"):
+        power_rows.append(["Power problems since boot", sensors["throttled"]])
 
     # --- schedule (the e-ink 'when' box, then the schedule itself)
     info = dict(phase=ctl("session.txt", "phase"), session_end=ctl("session.txt", "session_end", "0"),
@@ -178,16 +283,10 @@ def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=RE
                              f"{dr.format_gb(d['free_gb'])} GB free of {dr.format_gb(d['total_gb'])} GB"])
 
     # --- the box itself
-    lat, lon = ctl("lat.txt", "lat"), ctl("lon.txt", "lon")
-    temp = cpu_temp_c()
     box_rows = [["Mode", dr.MODE_NAMES.get(mode, mode)],
                 ["Hardware", (power.get("hw") or UNKNOWN).upper()],
                 ["Firmware", version],
-                ["Time", time.strftime("%d %b %Y %H:%M:%S", time.localtime(now)) + f" (UTC{ctl('utc.txt', 'utc', '?')})"],
                 ["Running for", format_duration(uptime_s())]]
-    if temp is not None:
-        box_rows.append(["CPU temperature", f"{temp:.0f} °C"])
-    box_rows.append(["Location", dr.format_gps(lat, lon) or "not set"])
 
     return dict(
         name=name, updated=now, alerts=alerts_for(state_dir),
@@ -196,6 +295,9 @@ def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=RE
                   dict(title="Power", rows=power_rows),
                   dict(title="Camera", rows=camera_rows),
                   dict(title="Storage", rows=storage_rows),
+                  dict(title="Sensors", rows=sensor_rows(sensors, power.get("hw"))),
+                  dict(title="Clock", rows=clock_rows(state_dir, now, ctl("utc.txt", "utc", "?"))),
+                  dict(title="Hardware and GPS", rows=hardware_rows(state_dir, settings, power.get("hw"))),
                   dict(title="Network", rows=network_rows())])
 
 

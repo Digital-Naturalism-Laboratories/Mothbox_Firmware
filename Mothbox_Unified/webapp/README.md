@@ -5,12 +5,13 @@ a browser, without taking the SD card out.
 
 ## For the image maintainer (what to do when this is merged)
 
-**One thing lives outside this repository and must be done on the image master, once.** Everything else is
+**Two things live outside this repository and must be done on the image master, once.** Everything else is
 ordinary firmware (Python standard library only: no new packages, no systemd units, no firewall changes).
 
 | Outside-the-repo change | Why | Done by |
 |---|---|---|
 | `/usr/bin/accesspopup`: the `ap_ssid=` line reads `/var/lib/mothbox/state/hotspot_ssid.txt` | every box names its own hotspot `mothbox-<box name>` (workshops) | `webapp/setup_hotspot.sh` |
+| `/usr/bin/accesspopup`: `192.168.50.5` / `.254` become `10.0.0.1` / `10.0.0.254` | the hotspot address is short to type. The same on every box (each hotspot is its own network). `Scheduler.py` also sets the saved profile at every boot, so a box with the old profile fixes itself | `webapp/setup_hotspot.sh` |
 
 **Steps, in order** (also step 11 of `zzzz_NewImageChecklist.txt`):
 
@@ -54,7 +55,8 @@ ordinary firmware (Python standard library only: no new packages, no systemd uni
    **Active** mode the radio is off, so there is nothing to connect to.
 2. In **Debug** the e-ink display shows how to connect (`display_render.render_network`):
    on the box's own hotspot, two QR codes -- **1** joins the hotspot, **2** opens the page;
-   on a saved network, that network's name and QR code **2**. (Party and HI POWER keep the
+   on a saved network, "Current Wifi:" with that network's name, and QR code **2**. On the hotspot the
+   footer says "CURRENT WIFI: mothbox-<name>" and code 1's caption says "Airplane mode on". (Party and HI POWER keep the
    status screen, with `NetworkName http://192.168.1.5` in its footer.)
 3. Open that address. The home page links to the **Mothbox settings**
    and **Camera settings** editors, and everything else below. Save writes straight to the box.
@@ -64,7 +66,7 @@ ordinary firmware (Python standard library only: no new packages, no systemd uni
 
 **On the hotspot:** the network is called **`mothbox-<box name>`** (the box name is the
 one on the e-ink display, e.g. `mothbox-nastyMara`, so many boxes at a workshop can be
-told apart), it is **open (no password)**, and the box is at **`http://192.168.50.5/`**.
+told apart), it is **open (no password)**, and the box is at **`http://10.0.0.1/`**.
 (`AccessPopup` is only the internal profile name.) A box with no name yet, or an image
 without the one-time setup below, shows the old shared name `mothboxwifi`.
 
@@ -144,7 +146,7 @@ reports. To change the priority you only change the NetworkManager side:
 - **E-ink:** in **Debug** the whole screen is the "how to connect" screen
   (`render_network()`), always, while the web app runs: Debug is when a person is at the box
   with a phone, and the Status page shows the rest. Alerts still show in its footer. The
-  open-page QR code is the address in capitals (`HTTP://192.168.50.5/`): a QR code holds
+  open-page QR code is the address in capitals (`HTTP://10.0.0.1/`): a QR code holds
   capitals and digits in its compact alphanumeric mode, so the code is the smallest grid
   (21 x 21) and gets 4 px squares on the panel -- the sturdiest scan. The join-wifi QR code
   is only ever for the box's own open hotspot, never a saved network (that would show its
@@ -189,6 +191,7 @@ and the small hooks listed below.
 | `webapp/log_browser.py` | the Logs pages' data: lists `/home/pi/Desktop/Mothbox/logs/` (whatever files are there) and reads only the end of one (default 100 KB, "show earlier" up to 3.2 MB); whole files are downloaded in chunks. Logs are not scrubbed, so the PIN is what protects them |
 | `webapp/take_test_photo.py` | the Test photo page's job: runs the normal `TakePhoto.py` as its own process, **Debug mode only**, one at a time, reading but never writing the photo pipeline's files; see "Test photo" below |
 | `webapp/light_test.py` | the Light test page: one light at a time through `mothbox_hw.light_set()`, Debug mode only, everything off 2 minutes after the last press |
+| `webapp/clock_sync.py` | the Clock page's job: set the system clock and the RTC from the phone's time, clear CLOCK LOST |
 | `webapp/static/` | the moth (from the editors) and the home-screen icons |
 | `webapp/setup_hotspot.sh` | one-time image setup: per-box hotspot name |
 | `webapp/tests/` | `test_web_config.py`, `test_box_status.py`, `test_photo_browser.py`, `test_log_browser.py`, `test_take_test_photo.py` (run each with `python3 webapp/tests/<name>.py`) |
@@ -236,11 +239,43 @@ Attract B, Photo flash** (`mothbox_hw.test_lights()`). A press switches that lig
 is coloured (UV purple, flash yellow). **All off** switches everything off.
 
 - `mothbox_hw.light_set()` switches one light. On a Pro the 12 V rail comes up first and goes down again with the
-  last light. Pro mapping: CH1 = A1, CH2 = A2, CH3 = A3, CHEXT = EXT (plus GPIO 7 on early PCBs).
+  last light. Pro mapping, checked on a real Pro (not in number order): CH3 (GPIO 9) = A1, CH1 (GPIO 5) = A2,
+  CH2 (GPIO 6) = A3, CHEXT = EXT (plus GPIO 7 on early PCBs).
 - What the buttons show is read back from the pins, so it is right even if something else switched a light.
 - Debug mode only, and refused while a photo is being taken (TakePhoto running, or the Test photo).
 - **Everything switches off by itself 2 minutes after the last press** (`light_test.AUTO_OFF_S`), so a phone
   that wandered off never leaves the UV burning. The page shows the countdown.
+
+## Clock (setting the time from a phone)
+
+In the field there is often no internet, so no network time, and a box whose coin cell died shows **CLOCK
+LOST** and runs its schedule on a wrong clock. The **Clock** page shows the box's time next to the phone's
+(live) and the difference, with one button: **Set the box's clock to this phone's time** (`clock_sync.py`).
+
+- A button, never automatic: a phone with a wrong clock, or several phones at once, must not move the box's
+  clock behind anyone's back. The home page shows a red "The box's clock is wrong" card when the box's time
+  is 2+ minutes off the phone's (checked in the browser), or when it says CLOCK LOST.
+- It does what setting the time by hand (manualTime) does: the system clock (`date -u -s @<UTC>`), the RTC
+  (`hwclock -w`, so the next boot and the wake alarms have it), CLOCK LOST cleared, the e-ink redrawn.
+- The phone sends UTC milliseconds, so time zones play no part. If the phone's zone differs from the box's, the
+  page warns and points at the Time zone setting; it never changes the zone itself.
+- A time before this firmware was built, or decades ahead, is refused. With internet, network time stays on and
+  in charge. Outside Debug the page suggests a restart, since a running session worked out its times with the old clock.
+
+## Status page
+
+What the e-ink shows, plus what `Diagnostics.py` records each session: the light sensor (noting when the box's
+own lights are on), every 1-Wire temperature probe (the board's, and any external ones; the Pro's sensor rail is
+raised for the reading and put back, as Diagnostics does), CPU temperature, the Pi's 5 V input and its
+under-voltage/throttling flags since boot, the clock chip and coin cell, network time, which board was detected
+and its I2C devices, the GPS setting, location and last GPS time. The slow readings are cached for a minute and
+are not taken while a photo is being taken (the last ones are shown, marked).
+
+## Logs
+
+Tested with a 200 MB `Diagnostics.log` (its size cap) and 300 other logs: the list and every page stay fast,
+because a page only ever reads the end of a file (100 KB, "Show earlier lines" up to 3.2 MB) and downloads are
+streamed. A download sends exactly the size it announced, even while the log is still being written.
 
 ## The look
 
@@ -290,7 +325,7 @@ project chose the plain behaviour. If it is ever wanted again, see the git histo
 
 ## A browser hangs, then "unable to connect" (Android 17)
 
-Android 17 blocks connections to local addresses (like the box's `192.168.50.5`) by default for apps
+Android 17 blocks connections to local addresses (like the box's `10.0.0.1`) by default for apps
 that target Android 17, until the user grants a **Nearby devices / Local network** permission
 (`ACCESS_LOCAL_NETWORK`; [Android docs](https://developer.android.com/privacy-and-security/local-network-permission)).
 A blocked connection simply times out, which looks exactly like the box not answering, and the
@@ -311,7 +346,7 @@ worked and Firefox hung; whether this permission is the cause there was still be
 0. Once per image: `sudo bash webapp/setup_hotspot.sh`, reboot.
 1. Out of range of saved wifi (or `sudo accesspopup -a`), Debug mode: `mothbox-<name>` appears
    (the name on the e-ink display). With two boxes on at once, each shows its own.
-2. Join it with mobile data OFF and open `http://192.168.50.5/` in the browser. (With mobile data on, Android may
+2. Join it with mobile data OFF and open `http://10.0.0.1/` in the browser. (With mobile data on, Android may
    say "no internet" and Chrome may show `ERR_NETWORK_CHANGED`: expected.)
 3. Open both editors, change a value, Save: the status line says it saved. Reload to confirm.
 4. Set a PIN on the **Web app PIN** page. Open the home page from a second phone: it asks for the PIN.
@@ -321,10 +356,12 @@ worked and Firefox hung; whether this permission is the cause there was still be
 8. Open **Photos**: nights are listed newest first; open one, thumbnails appear as you scroll; tap one for the preview, then **Download full size** and check the file arrives on the phone.
 9. Open **Logs**: the files are listed, most recently written first; open `Scheduler_log.txt` (newest lines at the bottom), use **Show earlier lines**, and **Download** one to the phone.
 10. In **Debug mode** open **Take a test photo**, read the warning and press the button. The photo is taken, everything goes off again, the page shows the photo, and **Open it to see or download the full size** works. Press the button twice quickly: the second press must not start another. Right after a photo, with `photo_interval` above 1, the page must say how long to wait and reload itself when ready. Note `last_photo_time.txt` and `lastcalibration.txt` before and after: only TakePhoto's own updates (a new photo time, a new calibration time if it calibrated) may appear. In Active, HI POWER or Party the page must say it only works in Debug mode.
-11. In **Debug mode** open **Light test**: each button switches only its own light (check A1/A2/A3/EXT really are the channels the names say), the lit buttons are coloured, **All off** works, and with no press for 2 minutes everything goes off by itself.
+11. In **Debug mode** open **Light test**: each button switches only its own light (A1/A2/A3/EXT must light the lights marked so on the board), the lit buttons are coloured, **All off** works, and with no press for 2 minutes everything goes off by itself.
 12. **E-ink in Debug:** away from saved wifi, the screen shows the two QR codes. Scan **1** with the phone camera: it offers to join `mothbox-<name>`. Scan **2**: it opens the page. On a saved network the screen shows that network's name and only QR code **2**. Before an address arrives it shows "WIFI STARTING...", and it redraws by itself once the hotspot is up.
 13. In Debug, keep the phone on the hotspot for 5+ minutes near a saved network: it must not be dropped (the log says the AccessPopup rescans were paused).
 14. Add the page to the phone's home screen: the moth icon appears, and the icon opens the app.
+14b. **Clock:** with no internet, set the box's clock wrong (`sudo date -s "2026-01-01 00:00"`), open the home page: the red clock card appears. On the Clock page the difference shows; press the button: the box's time matches the phone, `sudo hwclock -r` shows it too, and after a reboot it is still right. With CLOCK LOST on the e-ink, setting the clock clears it.
+14c. **Status:** the light sensor changes when you cover it, the board temperature is sensible, and the Pi 5 V input and "Power problems since boot" are filled in.
 15. Clear `web_pin` on the SD card (or leave the PIN blank on the PIN page) to turn it off again.
 
 ## Later

@@ -569,8 +569,9 @@ def all_lights_off():
 
 # --------------------------------------------------- one light at a time --
 # The web app's Light test (webapp/light_test.py, Debug mode) switches each light on its own.
-# Pro channel -> name: CH1 = A1, CH2 = A2, CH3 = A3, CHEXT = EXT (plus the early-PCB GPIO 7 twin).
-_PRO_LIGHTS = (("A1", "Attract A1", ("CH1",)), ("A2", "Attract A2", ("CH2",)), ("A3", "Attract A3", ("CH3",)),
+# Pro channel -> the A1/A2/A3 marked on the board. NOT in number order -- checked by lighting each one on a
+# Pro (Dec 2026): CH3 (GPIO 9) = A1, CH1 (GPIO 5) = A2, CH2 (GPIO 6) = A3. CHEXT = EXT (plus the early-PCB GPIO 7 twin).
+_PRO_LIGHTS = (("A1", "Attract A1", ("CH3",)), ("A2", "Attract A2", ("CH1",)), ("A3", "Attract A3", ("CH2",)),
                ("EXT", "External attractor", ("CHEXT", "CHEXT_PCB_BUG_PIN")), ("FLASH", "Photo flash", ("FLASH",)))
 _DIY_LIGHTS = (("A", "Attract A", ("RELAY_ATTRACT_A",)), ("B", "Attract B", ("RELAY_ATTRACT_B",)),
                ("FLASH", "Photo flash", ("RELAY_FLASH",)))

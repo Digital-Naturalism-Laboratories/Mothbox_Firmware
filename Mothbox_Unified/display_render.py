@@ -564,11 +564,12 @@ def render_network(info, net):
     `net` is net_info.network_screen(); `info` is the status info (name, mode, hw, version, alerts).
 
       hotspot   [1 join-wifi QR]  [2 open-page QR]   the box's own open network, then its address
-      wifi      1 the saved network's name  [2 open-page QR]   (never a QR with a saved password)
-      wired     1 'LAN cable'               [2 open-page QR]
+      wifi      1 Current Wifi: the saved network's name  [2 open-page QR]   (never a QR with a saved password)
+      wired     1 Current network: 'LAN cable'            [2 open-page QR]
       waiting   no address yet: what is coming, and the hotspot's name
     The open-page QR is all capitals (net_info.url_for), the smallest and sturdiest code.
-    The footer is the status screen's (mode, alerts, version), so alerts still show.
+    The footer is the status screen's (mode, alerts, version), with "CURRENT WIFI: <hotspot>" in the
+    middle on the hotspot (the box's name otherwise); alerts take its place, as on the status screen.
     """
     image, draw = new_canvas()
     tf, vf = font("text"), font("value")
@@ -593,22 +594,26 @@ def render_network(info, net):
         return image
 
     kind = net.get("kind")
+    network = str(net.get("network") or "?")
     if kind == "hotspot":
-        _qr_column(image, draw, 0, LEFT_W, net.get("qr_wifi"), "1", net.get("network", "?"))
-        hint = "AIRPLANE MODE ON, SCAN 1 THEN 2"
+        # Under code 1 what to do first; the network's name is in the footer (and the phone shows it on scanning).
+        _qr_column(image, draw, 0, LEFT_W, net.get("qr_wifi"), "1", "Airplane mode on")
     else:
         # A saved network or a cable: no QR for joining (that would need the network's password).
-        lines = (["Join this wifi", "with your phone,", "then scan 2"] if kind == "wifi" else
-                 ["Plug a computer", "into the same", "network, open 2"])
+        lines = (["Join it with your", "phone, then scan 2"] if kind == "wifi" else
+                 ["Plug a computer", "into it, open 2"])
         lf = font("label")
+        head = "Current Wifi:" if kind == "wifi" else "Current network:"
         tag_w = text_w(lf, "1") + 4
-        name = fit(vf, str(net.get("network") or "?"), LEFT_W - tag_w - 9)
-        x = (LEFT_W - (tag_w + 3 + text_w(vf, name))) / 2
-        tag(draw, x, 18, "1")
-        draw.text((x + tag_w + 3, 16), name, font=vf, fill=BLACK)
+        x = (LEFT_W - (tag_w + 3 + text_w(tf, head))) / 2
+        tag(draw, x, 13, "1")
+        draw.text((x + tag_w + 3, 12), head, font=tf, fill=BLACK)
+        name = fit(vf, network, LEFT_W - 6)
+        draw.text(((LEFT_W - text_w(vf, name)) / 2, 30), name, font=vf, fill=BLACK)
         for i, s in enumerate(lines):
-            draw.text(((LEFT_W - text_w(tf, s)) / 2, 40 + i * 14), s, font=tf, fill=BLACK)
-        hint = str(info.get("name") or "")
+            draw.text(((LEFT_W - text_w(tf, s)) / 2, 54 + i * 14), s, font=tf, fill=BLACK)
+    # The footer names the current network; on a saved one the left column already does, so the box's name.
+    hint = f"CURRENT WIFI: {network}" if kind == "hotspot" else str(info.get("name") or "")
     _qr_column(image, draw, LEFT_W, WIDTH - LEFT_W, net.get("qr_url"), "2", net.get("url", "?"))
     draw.line([(LEFT_W, 6), (LEFT_W, 86)], fill=BLACK)
     draw_footer(draw, info, left=hint)

@@ -78,13 +78,13 @@ STATUS_SCENARIOS = [
     ("08c_clock_battery_low", dict(alerts=["CLOCK BATTERY LOW"])),
     ("08d_regular_cell", dict(alerts=["REGULAR CELL? NOT CHARGING"])),
     ("09_net_wifi_client", dict(mode="PARTY", net="FieldNet http://192.168.1.5")),
-    ("09b_net_hotspot", dict(mode="HI_POW", net="mothbox-lookXarda http://192.168.50.5")),
+    ("09b_net_hotspot", dict(mode="HI_POW", net="mothbox-lookXarda http://10.0.0.1")),
     ("09c_net_worst_case", dict(mode="HI_POW", net="A Very Long Network Name Indeed http://192.168.100.200:8080",
                                 hw="pro", version="6.12.14")),
 ]
 # Debug mode's network screen (render_network). `net` is what net_info.network_screen() returns.
-_HOT = dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://192.168.50.5",
-            qr_url="HTTP://192.168.50.5/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;")
+_HOT = dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://10.0.0.1",
+            qr_url="HTTP://10.0.0.1/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;")
 _LONG = "mothbox-" + "Abcdefghijklmnopqrstuvwx"
 NETWORK_SCENARIOS = [
     ("11_debug_hotspot", {}, _HOT),
