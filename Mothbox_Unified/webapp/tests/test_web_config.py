@@ -242,6 +242,11 @@ debug_mode[0] = True
 check("home links to the clock page", "/clock" in req("GET", "/")[1], True)
 check("home carries the box's time for the browser to compare (banner hidden until it differs)",
       ('id="clockwarn"' in req("GET", "/")[1], 'data-box="' in req("GET", "/")[1], 'id="clockwarn" class="card" hidden' in req("GET", "/")[1]), (True, True, True))
+hp = req("GET", "/")[1]
+check("hidden really hides (a.card's display:block would otherwise show the clock card on every visit)",
+      "[hidden]{display:none!important}" in hp, True)
+check("the clock check runs after the clock card exists (a script in <head> finds nothing)",
+      0 <= hp.find('id="clockwarn"') < hp.find("getElementById(\"clockwarn\")") and hp.find("</head>") < hp.find('id="clockwarn"'), True)
 c, h = req("GET", "/clock")
 check("clock page shows the box's time and the button", (c, 'id="boxt"' in h, 'action="/clock"' in h, "this phone's time" in h), (200, True, True, True))
 check("GET never sets the clock", clock_calls, [])

@@ -379,7 +379,7 @@ SECTIONS = {             # section -> (breadcrumb label, link, accent colour)
 STYLE = """
  :root{--bg:#f6f5f2;--panel:#fff;--ink:#1d2321;--muted:#64706c;--line:#d9d6cf;--bad:#fdecea;--badink:#b3261e;--good:#e5f2ea;--goodink:#2f6f4f}
  @media (prefers-color-scheme:dark){:root{--bg:#14181a;--panel:#1c2124;--ink:#e7e9e7;--muted:#9aa5a1;--line:#333b3e;--bad:#3a1c19;--badink:#ff9b92;--good:#18301f;--goodink:#7fc79f}}
- *{box-sizing:border-box}
+ *{box-sizing:border-box}[hidden]{display:none!important}
  body{font:16px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
  header.bar{background:var(--accent);color:#fff;padding:.55rem 1rem;position:sticky;top:0;z-index:5}
  header.bar a{color:#fff;text-decoration:none;display:flex;align-items:center;gap:.55rem;font-size:1.05rem;max-width:34rem;margin:auto}
@@ -471,6 +471,8 @@ def card(href, title, sub, section, method="get"):
 
 
 # The box's clock, compared with the phone's in the browser: a banner when they differ by more than 2 minutes.
+# It must come AFTER the banner in the page (it looks the banner up), and the banner relies on the
+# [hidden]{display:none!important} rule in STYLE: without it, a.card's display:block shows it always.
 CLOCK_CHECK_JS = """<script>(function(){var b=document.getElementById("clockwarn");if(!b)return;
 var off=(+b.dataset.box)-Date.now()/1000;if(Math.abs(off)>120||b.dataset.lost=="1"){b.hidden=false;}})();</script>"""
 
@@ -497,7 +499,7 @@ def home_page(name="", pin_on=False, box_s=None, clock_lost=False):
                 "<b>No PIN</b>: anyone on this network can change the settings. Set one here.")
     return page("Mothbox", f"""
 <h1>Mothbox {html.escape(name)}</h1>
-{clock_banner(time.time() if box_s is None else box_s, clock_lost)}
+{clock_banner(time.time() if box_s is None else box_s, clock_lost)}{CLOCK_CHECK_JS}
 <h2>Set up</h2>
 {card("/mothbox_settings_editor.html", "Mothbox settings", "Name, schedule, time zone, power, wifi, cloud upload", "settings")}
 {card("/camera_settings_editor.html", "Camera settings", "Focus, exposure, calibration, image format", "settings")}
@@ -513,8 +515,7 @@ def home_page(name="", pin_on=False, box_s=None, clock_lost=False):
 {card("/pin", "Web app PIN", pin_line, "pin")}
 {card("/logout", "Sign out", "Sign this phone out", "pin", method="post") if pin_on else ""}
 <p class="hint net">{net}</p>
-<p class="hint">Tip: add this page to your phone's home screen. On the box's own hotspot it is always at the same address.</p>""",
-                head=CLOCK_CHECK_JS)
+<p class="hint">Tip: add this page to your phone's home screen. On the box's own hotspot it is always at the same address.</p>""")
 
 
 def status_page(st):
