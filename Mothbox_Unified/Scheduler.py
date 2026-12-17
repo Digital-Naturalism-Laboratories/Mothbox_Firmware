@@ -1114,7 +1114,9 @@ def provision_wifi(ssid, password):
         print(f"[OK] Successfully added and connected to WiFi network: '{ssid}'")
         return True
     except subprocess.CalledProcessError as error:
-        print(f"[!] Failed to connect to WiFi network '{ssid}': {error}")
+        # Not {error}: its text repeats the whole nmcli command, password included, and the
+        # logs can be read from the web app.
+        print(f"[!] Failed to connect to WiFi network '{ssid}' (nmcli exit code {error.returncode})")
         return False
 
 
@@ -1419,6 +1421,7 @@ def start_web_config():
     DEBUG / PARTY / HI POWER only (the modes with wifi): start the phone-config web app
     (webapp/web_config.py, see webapp/README.md) as a detached background process. Never raises and
     never waits: a web-server problem must not stop the box booting or the session starting.
+    Running Scheduler.py again by hand is safe: a second web app finds port 80 taken and exits.
     """
     try:
         log_dir = "/home/pi/Desktop/Mothbox/logs"
@@ -2192,6 +2195,11 @@ except Exception as e:
 
 configure_wifi_for_mode(mode)
 
+# Wifi modes: the settings web app starts as soon as the radio is on, so it is listening
+# by the time the network has an address (the display shows it at LAUNCH -- Display).
+if mode in ("DEBUG", "PARTY", "HI_POW"):
+    start_web_config()
+
 log_section("CONFIGURATION -- WiFi Provisioning")
 handle_wifi_provisioning(settings.get("ssid", None), settings.get("wifipass", None), mode)
 
@@ -2309,15 +2317,18 @@ log_section("LAUNCH -- Display")
 log_info("Updating ePaper display (if available)...")
 GPIO.cleanup()
 if mode in ("DEBUG", "PARTY", "HI_POW"):
-    # Wifi modes: open the settings web app, and give the network a moment so the display
-    # can show the address. A box that gets its address later is picked up by the watcher.
-    start_web_config()
-    _addr = wait_for_address()
-    log_info(f"Network address for the display: {_addr!r}" if _addr else
-             "No network address yet -- the display will update when one appears.")
+    # The web app started at CONFIGURATION -- WiFi. In DEBUG the screen is the "how to connect"
+    # screen, so give the network a moment to hand out an address first; PARTY and HI POWER
+    # don't wait (a HI POWER session should not start later for a footer). Whatever arrives
+    # later is picked up by the watcher, which redraws the display.
+    if mode == "DEBUG":
+        _addr = wait_for_address()
+        log_info(f"Network address for the display: {_addr!r}" if _addr else
+                 "No network address yet -- the display will update when one appears.")
     try:
-        Popen(["python3", "/home/pi/Desktop/Mothbox/net_info.py", "--watch"],
-              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        _watch_log = open("/home/pi/Desktop/Mothbox/logs/web_config_log.txt", "a")
+        Popen(["python3", "/home/pi/Desktop/Mothbox/net_info.py", "--watch"] + (["--debug"] if mode == "DEBUG" else []),
+              stdout=_watch_log, stderr=subprocess.STDOUT, start_new_session=True)
     except Exception as e:
         log_warn(f"Could not start the network watcher ({e})")
 run_helper("/home/pi/Desktop/Mothbox/UpdateDisplay.py", "Display error")

@@ -91,10 +91,46 @@ def get_links():
     return build_links(devices, addrs)
 
 
+def ssid_of(profile):
+    """The wifi network name a NetworkManager profile joins or broadcasts, or '' if unknown.
+    (A profile's NAME is not always the network's: the Pi Imager one is 'preconfigured'.)"""
+    if not profile:
+        return ""
+    return _run(["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", profile]).strip()
+
+
 def hotspot_ssid():
     """The hotspot's own network name (what the phone joins), or '' if unknown."""
-    out = _run(["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", HOTSPOT_PROFILE])
-    return out.strip()
+    return ssid_of(HOTSPOT_PROFILE)
+
+
+def link_label(link, lookup=ssid_of):
+    """What a person would call this connection: the wifi network's real name, or 'LAN cable'."""
+    if link["kind"] == "wired":
+        return "LAN cable"
+    return lookup(link["name"]) or link["name"]
+
+
+def url_for(ip, port=80, qr=False):
+    """
+    The address to open. For the e-ink text: 'http://192.168.50.5' (':8080' only when not 80).
+    For a QR code (qr=True): 'HTTP://192.168.50.5/' -- all capitals, so the QR code can use
+    its compact alphanumeric mode (digits, capitals and a few symbols: 5.5 bits a character
+    instead of 8). That is a smaller grid with bigger squares in the same space, which scans
+    more reliably off a small e-ink panel. Browsers treat the scheme case-insensitively.
+    """
+    addr = ip + (f":{port}" if port not in (None, 80) else "")
+    return f"HTTP://{addr}/" if qr else f"http://{addr}"
+
+
+def _wifi_escape(s):
+    """Escape the characters the WIFI: QR format reserves."""
+    return "".join("\\" + c if c in '\\;,:"' else c for c in str(s))
+
+
+def wifi_qr_text(ssid):
+    """A 'join this network' QR payload for an OPEN network (the hotspot has no password)."""
+    return f"WIFI:T:nopass;S:{_wifi_escape(ssid)};;"
 
 
 def primary(links):
@@ -111,27 +147,58 @@ def web_port(path=PORT_FILE):
         return None
 
 
-def footer_text(links, port=80):
+def footer_text(links, port=80, lookup=ssid_of):
     """
-    Short text for the e-ink footer, e.g. 'FieldNet 192.168.1.5' or
-    'AccessPopup 10.42.0.1'. '' when there is no address. The hotspot shows its real
-    SSID (the name a phone sees) when nmcli can tell us. A port other than 80 is
-    appended (the server falls back to 8080 when it may not use 80).
+    Short text for the e-ink footer, e.g. 'FieldNet http://192.168.1.5' or
+    'mothbox-nastyMara http://192.168.50.5'. '' when there is no address. Wifi shows the
+    network's real name (what the phone sees), not the NetworkManager profile name. A port
+    other than 80 is appended (the server only uses another one when started by hand).
     """
     link = primary(links)
     if not link:
         return ""
-    name = link["name"]
-    if link["kind"] == "hotspot":
-        name = hotspot_ssid() or name
-    addr = link["ip"] + (f":{port}" if port not in (None, 80) else "")
-    return f"{name} {addr}"
+    return f"{link_label(link, lookup)} {url_for(link['ip'], port)}"
 
 
 def display_text():
     """What UpdateDisplay shows: '' unless the web app is actually up AND we have an address."""
     port = web_port()
     return footer_text(get_links(), port) if port else ""
+
+
+def network_screen(links, port, lookup=ssid_of):
+    """
+    What the Debug-mode e-ink network screen shows (display_render.render_network):
+      state    'off' (the web app is not running) | 'waiting' (no address yet) | 'ready'
+      kind     'hotspot' | 'wifi' | 'wired'
+      network  the network to join ('mothbox-nastyMara', 'FieldNet', 'LAN cable')
+      url      'http://192.168.50.5'          (printed)
+      qr_url   'HTTP://192.168.50.5/'         (the QR code)
+      qr_wifi  'WIFI:T:nopass;S:...;;'        (hotspot only: the box's own open network.
+               Never for a saved network -- that would put its password on the screen)
+    """
+    if not port:
+        return dict(state="off")
+    link = primary(links)
+    if not link:
+        return dict(state="waiting")
+    network = link_label(link, lookup)
+    out = dict(state="ready", kind=link["kind"], network=network,
+               url=url_for(link["ip"], port), qr_url=url_for(link["ip"], port, qr=True))
+    if link["kind"] == "hotspot":
+        out["qr_wifi"] = wifi_qr_text(network)
+    return out
+
+
+def display_network():
+    """Live network_screen() for UpdateDisplay. Never raises."""
+    try:
+        out = network_screen(get_links(), web_port())
+        if out["state"] == "waiting":
+            out["hotspot"] = hotspot_ssid()       # the name the hotspot will have, if it comes up
+        return out
+    except Exception:
+        return dict(state="off")
 
 
 def signature(links):
@@ -201,12 +268,32 @@ def apply_hotspot_name(name, ssid_file=SSID_FILE, run=None):
     return ssid
 
 
-def watch(refresh, current=display_text, step_s=15, sleep=None, max_checks=None):
+RESCAN_TIMER = "AccessPopup.timer"   # AccessPopup's every-2-minutes "is a saved network in range?" check
+
+
+def pause_hotspot_rescan(run=None):
+    """
+    Stop AccessPopup's 2-minute check until the next boot. While the hotspot is up that check
+    scans for saved networks (`iw ... scan ap-force`), which can drop the phone that is using
+    the web app. Only for DEBUG, where a person is standing at the box: the hotspot then
+    stays up even if a saved network comes into range, and the next boot starts the timer
+    again. Returns True if it was stopped. Never raises.
+    """
+    try:
+        if run:
+            return run(["systemctl", "stop", RESCAN_TIMER]) == 0
+        return subprocess.run(["systemctl", "stop", RESCAN_TIMER], capture_output=True, timeout=15).returncode == 0
+    except Exception:
+        return False
+
+
+def watch(refresh, current=display_text, step_s=15, sleep=None, max_checks=None, each=None):
     """
     Debug / Party / HI POWER: the address often arrives AFTER the boot display was drawn
     (DHCP, a hotspot coming up, a cable plugged in later). Poll, and call refresh() whenever
     the text the display would show changes. Cheap: one nmcli + one ip call per step.
-    Runs until the box powers off (a detached process; max_checks is for the tests).
+    `each(text)` (optional) runs after every poll. Runs until the box powers off (a detached
+    process; max_checks is for the tests).
     """
     import time
     sleep = sleep or time.sleep
@@ -216,12 +303,35 @@ def watch(refresh, current=display_text, step_s=15, sleep=None, max_checks=None)
         sleep(step_s)
         n += 1
         now = current()
+        if each:
+            try:
+                each(now)
+            except Exception:
+                pass
         if now != last:
             last = now
             try:
                 refresh()
             except Exception:
                 pass
+
+
+def hotspot_keeper(is_hotspot=None, pause=pause_hotspot_rescan, log=print):
+    """
+    A watch() `each` for DEBUG: the first time the hotspot is seen up, stop AccessPopup's
+    rescans (pause_hotspot_rescan) so the phone on it is not dropped every 2 minutes.
+    """
+    is_hotspot = is_hotspot or (lambda: (primary(get_links()) or {}).get("kind") == "hotspot")
+    done = []
+
+    def each(_text):
+        if done or not is_hotspot():
+            return
+        done.append(1)
+        ok = pause()
+        log(f"[net_info] hotspot is up in Debug mode: AccessPopup rescans "
+            f"{'paused until the next boot' if ok else 'could NOT be paused'}", flush=True)
+    return each
 
 
 def _refresh_display():
@@ -236,9 +346,11 @@ if __name__ == "__main__":
     # By hand:
     #   python3 net_info.py          show how this box can be reached
     #   python3 net_info.py --watch  what Scheduler runs in the background in wifi modes
+    #   (--watch --debug: also keep the hotspot steady, see hotspot_keeper)
     if len(sys.argv) > 1 and sys.argv[1] == "--watch":
-        watch(_refresh_display)
+        watch(_refresh_display, each=hotspot_keeper() if "--debug" in sys.argv[2:] else None)
         sys.exit(0)
     for l in get_links():
         print(l)
     print("footer:", display_text() or "(offline, or web app not running)")
+    print("debug screen:", display_network())

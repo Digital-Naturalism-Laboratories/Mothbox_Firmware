@@ -94,6 +94,30 @@ for q in P.photos("x_2025-01-01"):
 check("cache pruned to the limit", len(os.listdir(cache)) <= 10, True)
 check("an empty roots list is fine", pb.Photos(["/nonexistent"], cache).nights(), [])
 
+# --- a night's file list is read once, not once per thumbnail
+L_root = os.path.join(tmp, "listing"); night_dir = os.path.join(L_root, "box_2026-12-16"); os.makedirs(night_dir)
+for i in range(3):
+    Image.new("RGB", (40, 30)).save(os.path.join(night_dir, f"box_2026_12_16__21_0{i}_00.jpg"))
+LP = pb.Photos([L_root], os.path.join(tmp, "lcache"))
+reads = []
+real = pb._real_files
+pb._real_files = lambda d: reads.append(d) or real(d)
+try:
+    for i in range(3):
+        LP.find("box_2026-12-16", f"box_2026_12_16__21_0{i}_00.jpg")
+    check("three lookups in one night read the folder once", len(reads), 1)
+    time.sleep(0.02)
+    Image.new("RGB", (40, 30)).save(os.path.join(night_dir, "box_2026_12_16__21_09_00.jpg"))
+    os.utime(night_dir, ns=(time.time_ns(), time.time_ns() + 10**9))       # some filesystems keep coarse mtimes
+    check("a new photo is seen at once (the folder changed)",
+          LP.find("box_2026-12-16", "box_2026_12_16__21_09_00.jpg") is not None and len(reads) == 2, True)
+    LP.clock = lambda: time.monotonic() + pb.LISTING_MAX_AGE_S + 1
+    LP.find("box_2026-12-16", "box_2026_12_16__21_00_00.jpg")
+    check("an old listing is read again", len(reads), 3)
+finally:
+    pb._real_files = real
+check("one full-size preview at a time, two thumbnails", (pb.AT_ONCE["view"], pb.AT_ONCE["thumb"]), (1, 2))
+
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:
     print(f"\n{failures} check(s) FAILED")

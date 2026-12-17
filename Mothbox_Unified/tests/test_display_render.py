@@ -47,6 +47,23 @@ check("21% battery is not low", black(status(battery_pct=21), 248, 2), False)
 check("an alert turns the footer into a black bar",
       black(status(alerts=["CAMERA DISCONNECTED"]), 248, 119), True)
 check("no alert: white footer", black(status(), 248, 119), False)
+
+def footer_right(img):
+    return img.crop((190, 111, 250, 122)).tobytes()
+short = ["CLOCK BATTERY LOW"]
+check("a short alert leaves the model + version showing",
+      footer_right(status(alerts=short, version="6.1.5")) != footer_right(status(alerts=short, version="9.9.9")), True)
+long_ = ["CLOCK LOST - SET TIME", "NO CLOCK BATTERY"]
+check("alerts too long for both: the alerts get the whole bar",
+      footer_right(status(alerts=long_, version="6.1.5")) == footer_right(status(alerts=long_, version="9.9.9")), True)
+lf = r.font("label")
+check("footer: the network text replaces the GPS",
+      r.footer_left_text({"net": "FieldNet http://192.168.1.5", "lat": "8.9", "lon": "-79.5"}, lf, 200),
+      "FieldNet http://192.168.1.5")
+check("footer: no network shows the GPS", r.footer_left_text({"lat": "8.9", "lon": "-79.5"}, lf, 200), "GPS 8.900,-79.500")
+squeezed = r.footer_left_text({"net": "A Very Long Network Name Indeed http://192.168.100.200"}, lf, 130)
+check("footer: a long network name is shortened, never the address",
+      squeezed.endswith(" http://192.168.100.200") and "…" in squeezed, True)
 check("network address replaces the GPS text in the footer",
       status(net="FieldNet 192.168.1.5").tobytes() != status().tobytes(), True)
 check("a very long network name still renders at panel size",
@@ -54,6 +71,36 @@ check("a very long network name still renders at panel size",
 check("an alert still wins the footer over the network address",
       status(net="FieldNet 192.168.1.5", alerts=["CAMERA DISCONNECTED"]).tobytes()
       == status(alerts=["CAMERA DISCONNECTED"]).tobytes(), True)
+
+# --- Debug mode network screen (QR codes) ----------------------------------
+HOT = dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://192.168.50.5",
+           qr_url="HTTP://192.168.50.5/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;")
+dbg = dict(display_mock.BASE, mode="DEBUG")
+for label, net in (("hotspot", HOT), ("saved wifi", dict(HOT, kind="wifi", qr_wifi=None)),
+                   ("cable", dict(HOT, kind="wired", network="LAN cable", qr_wifi=None)),
+                   ("waiting", dict(state="waiting")), ("off", dict(state="off")), ("nothing", None)):
+    img = r.render_network(dbg, net)
+    check(f"network screen ({label}): 250x122 1-bit", (img.size, img.mode), ((250, 122), "1"))
+q_url = r.qr_image("HTTP://192.168.50.5/")
+check("the all-caps address is the smallest QR (21 modules) at 4 px a module", q_url.size, (84, 84))
+check("the longest hotspot name still fits at 3 px a module",
+      r.qr_image("WIFI:T:nopass;S:mothbox-" + "x" * 24 + ";;").size, (87, 87))
+check("an alert still shows on the network screen", black(r.render_network(dict(dbg, alerts=["CLOCK BATTERY LOW"]), HOT), 248, 119), True)
+try:
+    import cv2, numpy as np
+except ImportError:
+    cv2 = None
+    print("SKIP QR decoding (no OpenCV on this machine)")
+if cv2 is not None:
+    def decode_all(img):
+        big = np.array(img.convert("L").resize((img.width * 4, img.height * 4), r.Image.NEAREST))
+        big = cv2.copyMakeBorder(big, 40, 40, 40, 40, cv2.BORDER_CONSTANT, value=255)
+        ok, texts, _pts, _ = cv2.QRCodeDetector().detectAndDecodeMulti(big)
+        return sorted(t for t in texts if t) if ok else []
+    check("both codes on the hotspot screen scan to the right text",
+          decode_all(r.render_network(dbg, HOT)), sorted([HOT["qr_url"], HOT["qr_wifi"]]))
+    check("the saved-wifi screen has only the address code",
+          decode_all(r.render_network(dbg, dict(HOT, kind="wifi", qr_wifi=None))), [HOT["qr_url"]])
 
 # --- the widest real auto-names fit beside "100%" without an ellipsis ------
 # (found by measuring every combination wordlist.csv can generate)
@@ -129,14 +176,20 @@ check("the voltage header differs from the gauge", gauge.tobytes() != volts.toby
 check("the voltage header draws no battery outline where the gauge goes",
       any(black(volts, x, 6) for x in range(150, 250)) and volts.tobytes() != gauge.tobytes(), True)
 check("unknown voltage still renders", status(input_voltage=None).size, (250, 122))
-check("UpdateDisplay passes the input voltage only when not on battery",
-      "shows_battery(" in open(os.path.join(ROOT, "UpdateDisplay.py")).read(), True)
+check("box_info passes the input voltage only when not on battery",
+      "shows_battery(" in open(os.path.join(ROOT, "box_info.py")).read(), True)
 
 # --- UpdateDisplay draws first, then talks to the panel -------------------
 src = open(os.path.join(ROOT, "UpdateDisplay.py")).read()
 main = src[src.index("# ------------- Drawing"):]
 check("status is rendered before the panel is opened",
       0 <= main.find("render_status(") < main.find("EPD()"), True)
+check("the Debug network screen is rendered before the panel is opened",
+      0 <= main.find("render_network(") < main.find("EPD()"), True)
+check("the panel is locked before it is opened (one drawer at a time)",
+      0 <= main.find("panel_lock()") < main.find("EPD()"), True)
+check("UpdateDisplay reads the box through box_info (shared with the web Status page)",
+      "box_info.display_info()" in src, True)
 check("UpdateDisplay has no drawing code of its own left",
       ("load_font(" in src.split("'''")[0], "ImageDraw" in src.split("'''")[0]), (False, False))
 

@@ -24,7 +24,6 @@ looks incomplete, it shows a simple "please wait" screen and exits early.
 """
 import sys
 import os
-import csv
 from pathlib import Path
 import subprocess
 import re
@@ -35,10 +34,6 @@ picdir = "/home/pi/Desktop/Mothbox/scripts/RaspberryPi_JetsonNano_Epaper/pic"
 libdir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'lib')
 sys.path.append("/home/pi/Desktop/Mothbox/scripts/RaspberryPi_JetsonNano_Epaper/lib")
 
-import shutil
-
-
-import psutil
 
 import logging
 
@@ -79,107 +74,42 @@ except Exception as _e:
     filesystem_needs_expansion = None
 # --- End first-boot import ---
 
-SETTING_DEFAULTS = {
-    "bat_80perVolts": 12.0,
-    "bat_20perVolts": 11.0,
-    "bat_Wh":         1.0,
-    "bat_voltage":    1.0,
-}
-# load in the schedule CSV
-def load_settings(filename):
-    result = dict(SETTING_DEFAULTS)
+# Everything the screen shows is read by box_info.py, which the web app's Status page
+# shares, so the phone and the e-ink always agree.
+import box_info
+
+# --------------------------------------------------------------------
+# One drawer at a time. The boot run, the Scheduler's 10-minute --refresh
+# and the network watcher (net_info.py --watch) can all want the panel at
+# once, and two processes talking SPI to it at the same time garble it.
+# A later run waits for the earlier one to finish, then draws the newer
+# state; if the panel is still busy after PANEL_WAIT_S it skips this
+# update (the next one comes along soon enough).
+# --------------------------------------------------------------------
+PANEL_LOCK = "/run/mothbox_display.lock"
+PANEL_WAIT_S = 120
+
+def panel_lock():
+    """An open, locked file (keep it until the panel is asleep), or None if the panel stayed busy."""
+    import fcntl
     try:
-        with open(filename, newline="") as csv_file:
-            reader = csv.DictReader(csv_file)
-            for row in reader:
-                setting = row["SETTING"]
-                value   = row["VALUE"]
-                try:
-                    if setting == "bat_voltage":
-                        result["bat_voltage"] = float(value)
-                    elif setting == "bat_Wh":
-                        result["bat_Wh"] = float(value)
-                    elif setting == "bat_80perVolts":
-                        result["bat_80perVolts"] = float(value)
-                    elif setting == "bat_20perVolts":
-                        result["bat_20perVolts"] = float(value)
-                except ValueError:
-                    print(f"WARNING: Could not parse '{setting}' value '{value}', using default {result[setting]}")
-        return result
-    except FileNotFoundError:
-        print(f"Error: CSV file not found: {filename}")
-        return None
-    
-    
-# Control files live on the JOURNALED ext4 root now, not the FAT boot
-# partition -- see mothbox_paths.py for why (Oct 2026: FAT corruption bricked
-# deployed boxes). Writes go to STATE_ROOT; reads fall back to the old boot
-# location so a box upgrading in place keeps its existing values.
-try:
-    from mothbox_paths import STATE_ROOT as _STATE_ROOT, resolve_read as _resolve_read, ensure_state_dir as _ensure_state_dir
-    _ensure_state_dir()
-    CONTROL_ROOT = _STATE_ROOT
-except Exception:                       # module missing -> old behaviour, still runs
-    CONTROL_ROOT = Path("/boot/firmware/mothbox_custom/system/controls")
-    def _resolve_read(p):
-        return p
+        f = open(PANEL_LOCK, "w")
+    except OSError as e:
+        print(f"[UpdateDisplay] cannot open {PANEL_LOCK} ({e}) -- drawing without the lock")
+        return True
+    deadline = time.time() + PANEL_WAIT_S
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.time() > deadline:
+                f.close()
+                return None
+            time.sleep(1)
 
 
-def read_control(path: Path, key: str, default=None):
-    """
-    Reads a single key=value control file.
-    Safe against missing, empty, or corrupted files.
-    """
-    # Prefer the ext4 copy; fall back to the legacy boot-partition one so a
-    # box upgrading in place keeps its existing value, and so the shipped
-    # read-only files (softwareversion / safetygb) are found.
-    path = _resolve_read(path)
-    if not path.exists():
-        return default
-
-    try:
-        with open(path, "r") as f:
-            for line in f:
-                line = line.strip()
-                if not line or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                if k.strip() == key:
-                    return v.strip()
-    except Exception as e:
-        print(f"⚠️ Warning: Failed reading {path}: {e}")
-
-    return default
-
-
-# ---- Load Controls ----
-
-
-usersettingsFpath="/boot/firmware/mothbox_custom/mothbox_settings.csv"
-
-
-
-
-settings = load_settings(usersettingsFpath)
-if settings is None:
-    print("Could not load settings, using battery defaults")
-    settings = dict(SETTING_DEFAULTS)
-
-bat80       = settings["bat_80perVolts"]
-bat20       = settings["bat_20perVolts"]
-bat_Wh      = settings["bat_Wh"]
-bat_voltage = settings["bat_voltage"]
-
-LastCalibration= float(read_control(CONTROL_ROOT / "lastcalibration.txt", "lastcalibration", 0))
-
-computerName = read_control(CONTROL_ROOT / "name.txt", "name", "errorname")
-print(f"Mothbox Name: {computerName}")
-
-
-# We will receive the mode from the control values
-
-mode = read_control(CONTROL_ROOT / "mode.txt", "mode", "ERRORMODE")
-
+mode = box_info.read_control(box_info.STATE_DIR, "mode.txt", "mode", "ERRORMODE")
 print("Current Mothbox MODE: ", mode)
 
 
@@ -199,6 +129,10 @@ if filesystem_needs_expansion is not None:
         print("[UpdateDisplay] Root filesystem not yet expanded -- showing wait screen.")
         try:
             image = display_render.render_wait()     # logo + "unpacking" notice
+            lock = panel_lock()
+            if lock is None:
+                print("[UpdateDisplay] the panel is busy -- skipping this update")
+                sys.exit(0)
             epd = epd2in13_V4.EPD()
             logging.info("init (first-boot wait screen)")
             epd.init()
@@ -220,186 +154,28 @@ if filesystem_needs_expansion is not None:
 
 # ------------- Gathering Information to Display --------------------#
 
-
-
-### Disk Usage
-
-PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".heic"}
-def count_photos(folder):
-    count = 0
-    for root, dirs, files in os.walk(folder):
-        for name in files:
-            if os.path.splitext(name)[1].lower() in PHOTO_EXTENSIONS:
-                count += 1
-    return count
-
 # USB drives take a few seconds to mount after boot. The Scheduler's
 # mid-session refreshes (--refresh, every 10 minutes) come long after that.
 if "--refresh" not in sys.argv[1:]:
     time.sleep(6)
 
+info = box_info.display_info()
+print(f"Mothbox Name: {info['name']}   hardware: {str(info['hw']).upper()}   "
+      f"battery: {'?' if info['battery_pct'] is None else round(info['battery_pct'])} %   alerts: {info['alerts']}")
 
-# Check for external drives
-usb_drives = []
-for part in psutil.disk_partitions():
-    # 1. Only look at /media or /mnt
-    # 2. Safety: Ignore anything that is an internal SD card (mmcblk)
-    if (part.mountpoint.startswith('/media') or part.mountpoint.startswith('/mnt')) and "mmcblk" not in part.device:
-        try:
-            usage = shutil.disk_usage(part.mountpoint)
-            total_ext = usage.total // (2**30)
-            
-            # Ignore ghost drives (0GB)
-            if total_ext == 0:
-                continue 
-
-            photos_folder = os.path.join(part.mountpoint, "photos_backup_" + computerName)
-            photo_count = 0
-            
-            if os.path.isdir(photos_folder):
-                photo_count = count_photos(photos_folder)
-                
-            usb_drives.append(dict(free_gb=usage.free / 2**30, total_gb=usage.total / 2**30,
-                                   photos=photo_count))
-
-        except PermissionError:
-            continue
-            
-
-#internal disk
-total, used, free = shutil.disk_usage("/")
-free_gb = free / 2**30
-photo_count_int = count_photos("/home/pi/Desktop/Mothbox/photos_backedup")+ count_photos("/home/pi/Desktop/Mothbox/photos")
-
-
-
-
-
-# Wake Time
-
-try:
-    nexttime = int(read_control(CONTROL_ROOT / "nextwake.txt", "nextwake", "-1"))
-except (ValueError, TypeError):
-    print(" Could not parse nextwake, defaulting to -1")
-    nexttime = -1
-
-# Schedule Stuff
-hours = read_control(CONTROL_ROOT / "hours.txt", "hours", "errorhours")
-
-#weekdays=control_values.get("weekdays", "error")
-weekdays = read_control(CONTROL_ROOT / "weekdays.txt", "weekdays", "errorweekdays")
-
-
-#mins=control_values.get("minutes", "error")
-mins = read_control(CONTROL_ROOT / "minutes.txt", "minutes", "errorminutes")
-
-#runtime=control_values.get("runtime", "error")
-runtime = read_control(CONTROL_ROOT / "runtime.txt", "runtime", "erroruntime")
-
-photo_interval =read_control(CONTROL_ROOT / "photo_interval.txt", "photo_interval", "errInt")
-
-
-# UTCoffset
-#UTCoff=control_values.get("UTCoff", "error")
-UTCoff= read_control(CONTROL_ROOT / "utc.txt", "utc", "erroUTC")
-
-
-#GPS stuff
-#lat=control_values.get("lat", "error")
-lat= read_control(CONTROL_ROOT / "lat.txt", "lat", "errolat")
-
-#lon=control_values.get("lon", "error")
-lon= read_control(CONTROL_ROOT / "lon.txt", "lon", "errolon")
-
-#gpstime=control_values.get("gpstime", "error")
-gpstime= read_control(CONTROL_ROOT / "gpstime.txt", "gpstime", "errgpstime")
-
-
-
-#Software Version
-softwareversion = read_control(CONTROL_ROOT / "softwareversion.txt", "softwareversion", "5")
-
-
-# Which board is this, and what does its voltage sensor say? (mothbox_hw.py:
-# Pro = INA219 behind the sensor rail, DIY = optional INA260, else UNKNOWN)
-try:
-    import mothbox_hw
-    hw_name = mothbox_hw.get_hardware()
-    _power = mothbox_hw.read_power()
-    voltage = float(_power.get("voltage_v", -1))
-    print(f"detected device: Mothbox {hw_name.upper()}   voltage sensor: {_power.get('sensor')}   "
-          f"Vin: {voltage:.2f} V   I: {_power.get('current_a', 0):.3f} A")
-except Exception as e:
-    print("Could not read hardware / voltage:", e)
-    hw_name = "pro"
-    voltage = -1
-
-# Calculate battery percentage (same formula for both models)
-# v20 -> 20%, v80 -> 80%, linearly extrapolated and clamped to 0-100%
-if bat80 != bat20:
-    percent = 20 + (voltage - bat20) * (80 - 20) / (bat80 - bat20)
-    percent = max(0, min(percent, 100))
-else:
-    print("WARNING: bat80 and bat20 are equal, cannot calculate percentage")
-    percent = -1  # will trigger the UNKNOWN display branch...
-print(f"Voltage: {voltage:.2f}V  →  {percent:.0f}%")
-
-# ------------- Drawing --------------------#
-# Render BEFORE touching the panel: if drawing fails, the panel is never
-# cleared and the previous (stale but useful) screen stays up.
-alerts = []                         # most important first
-camera_state = read_control(CONTROL_ROOT / "camera.txt", "camera", "ok")
-if str(camera_state).strip().lower() == "missing":
-    alerts.append("CAMERA DISCONNECTED")
-    print("[UpdateDisplay] camera.txt says missing -- drawing the alert bar")
-try:
-    import session                  # the Scheduler's health check (PHOTOS STOPPED, SD FULL)
-    health = session.read_health()
-except Exception:
-    health = None
-if health:
-    alerts.append(health)
-try:
-    import clock_battery            # NO CLOCK BATTERY, CLOCK BATTERY LOW, CLOCK LOST ...
-    alerts.extend(clock_battery.display_alerts(str(CONTROL_ROOT)))
-except Exception as e:
-    print(f"[UpdateDisplay] could not read the clock battery status: {e}")
-schedule_errors = read_control(CONTROL_ROOT / "schedule_errors.txt", "errors", "")
-if schedule_errors:
-    alerts.append("SCHEDULE ERROR: " + schedule_errors.replace(",", ", "))
-
-# What the box is doing (Scheduler.py writes session.txt): the 'when' box shows
-# SESSION ENDS while a window is open, STARTS while it waits, else NEXT WAKE.
-phase = read_control(CONTROL_ROOT / "session.txt", "phase", "")
-session_end = read_control(CONTROL_ROOT / "session.txt", "session_end", "0")
-next_start = read_control(CONTROL_ROOT / "session.txt", "next_start", "0")
-
-info = dict(
-    name=computerName, mode=mode, hw=hw_name, version=softwareversion,
-    battery_pct=None if voltage == -1 or percent < 0 else percent,
-    next_wake=nexttime, updated=time.time(), utc_offset=UTCoff,
-    phase=phase, session_end=session_end, next_start=next_start,
-    sd_free_gb=free_gb, sd_photos=photo_count_int, usb=usb_drives,
-    weekdays=weekdays, hours=hours, minutes=mins, runtime=runtime, interval=photo_interval,
-    lat=lat, lon=lon, alerts=alerts,
-)
-
-# Where to point a phone: "NetworkName 192.168.1.5" in the footer, only while the web
-# config app is running and the box has an address (net_info.py, webapp/README.md).
-try:
-    import net_info
-    info["net"] = net_info.display_text()
-except Exception:
-    info["net"] = ""
-
-# Power source chosen in the settings editor (device_type row): when it leaves out a
-# battery (grid, solar...), the header shows the raw input voltage instead of a gauge.
-try:
-    import mothbox_exif
-    if not display_render.shows_battery(mothbox_exif.load_device_from_settings(usersettingsFpath)):
-        info["input_voltage"] = None if voltage == -1 else voltage
-except Exception as e:
-    print(f"[UpdateDisplay] could not read the power source ({e!r}); showing the battery gauge")
+# Debug mode: the screen tells a person how to reach the web app (two QR codes:
+# join the hotspot, open the page). Only while the web app is running; if it is
+# not, the normal status screen is more use.
+network = None
+if str(mode).strip().upper() == "DEBUG":
+    try:
+        import net_info
+        network = net_info.display_network()
+        if network.get("state") == "off":
+            network = None
+    except Exception as e:
+        print(f"[UpdateDisplay] could not read the network ({e}) -- showing the status screen")
+        network = None
 
 # The Mothbox logo is shown on the first update after each boot. It takes the
 # place of the clear-to-white refresh this script always did before drawing,
@@ -408,12 +184,23 @@ except Exception as e:
 LOGO_FLAG = "/run/mothbox_display_logo_shown"
 LOGO_HOLD_S = 2
 
+# ------------- Drawing --------------------#
+# Render BEFORE touching the panel: if drawing fails, the panel is never
+# cleared and the previous (stale but useful) screen stays up.
 try:
-    image = display_render.render_status(info)
+    if network is not None:
+        print(f"[UpdateDisplay] Debug network screen: {network}")
+        image = display_render.render_network(info, network)
+    else:
+        image = display_render.render_status(info)
     logo = None
     if not os.path.exists(LOGO_FLAG):
-        logo = display_render.render_logo(hw_name, softwareversion)
+        logo = display_render.render_logo(info["hw"], info["version"])
 
+    lock = panel_lock()
+    if lock is None:
+        print(f"[UpdateDisplay] the panel was busy for {PANEL_WAIT_S} s -- skipping this update")
+        sys.exit(0)
     logging.info("Mothbox Epaper Display")
     epd = epd2in13_V4.EPD()
     logging.info("init and Clear")

@@ -63,7 +63,8 @@
        (patches /usr/bin/accesspopup so each box names its own hotspot "mothbox-<box name>". Safe to repeat.
        Re-run it if AccessPopup is ever reinstalled.)
     b) Reboot, then check:  bash /home/pi/Desktop/Mothbox/scripts/setup_new_image.sh   (section 6 must have no WARN/FAIL)
-    c) Phone test, out of range of the saved wifi networks (or: sudo accesspopup -a): the hotspot is called
-       mothbox-<name on the e-ink display>; the display footer shows "<hotspot name> 192.168.50.5"; the page opens at
-       http://192.168.50.5/ and both editors save. Check no web_pin is set. (Android may need mobile data turned off to reach it.)
+    c) Phone test in Debug, out of range of the saved wifi networks (or: sudo accesspopup -a): the e-ink shows two
+       QR codes. Code 1 joins the hotspot mothbox-<name on the display>; code 2 opens http://192.168.50.5/; both
+       editors save. Check no web_pin is set. (Phone: airplane mode on, then wifi on.) Full list: webapp/README.md,
+       "Testing on phones".
     d) prepare_image.sh (step 5) now also resets the saved hotspot name and warns if a web_pin was left set.

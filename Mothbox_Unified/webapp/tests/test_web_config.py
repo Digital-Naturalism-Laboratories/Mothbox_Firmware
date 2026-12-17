@@ -58,11 +58,21 @@ debug_mode = [True]
 lights_off_calls = []
 cam = take_test_photo.TestPhoto(script=fake_cam, log_path=os.path.join(ldir, "TestPhoto_log.txt"),
                                 allowed=lambda: (True, "") if debug_mode[0] else (False, "Test photos only work in Debug mode. This box is in Active mode."),
-                                stamp_path=os.path.join(state, "last_photo_time.txt"), lights_off=lambda: lights_off_calls.append(1),
-                                photo_roots=(pdir,), running=lambda: False, prime=lambda: None,
-                                calibration_path=os.path.join(state, "lastcalibration.txt"), camera_csv=os.path.join(cust, "camera_settings.csv"))
+                                lights_off=lambda: lights_off_calls.append(1),
+                                photo_roots=(pdir,), running=lambda: False, state_dir=state,
+                                camera_csv=os.path.join(cust, "camera_settings.csv"))
+import light_test
+class FakeBoard:
+    def __init__(self): self.on = set()
+    def test_lights(self): return [("A1", "Attract A1"), ("A2", "Attract A2"), ("A3", "Attract A3"), ("EXT", "External attractor"), ("FLASH", "Photo flash")]
+    def light_is_on(self, k): return k in self.on
+    def light_set(self, k, on): (self.on.add if on else self.on.discard)(k)
+    def all_lights_off(self): self.on.clear()
+board = FakeBoard()
+lights_test = light_test.LightTest(hw=board, allowed=lambda: (True, "") if debug_mode[0] else (False, "The light test only works in Debug mode."),
+                                   busy=lambda: cam.status()["state"] == "running")
 server = wc.make_server(wc.Store(cust, state), 0, host="127.0.0.1", photos=photo_browser.Photos([pdir], os.path.join(tmp, "thumbs")),
-                        logs=log_browser.Logs(ldir), testphoto=cam)
+                        logs=log_browser.Logs(ldir), testphoto=cam, lighttest=lights_test)
 port = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{port}"
@@ -144,16 +154,15 @@ def rawpost(path):
     body = r.read(); hd = {k.lower(): v for k, v in r.getheaders()}; c.close(); return r.status, body, hd
 check("home links to the test photo", "/testphoto" in req("GET", "/")[1], True)
 c, h = req("GET", "/testphoto")
-check("idle page has the button and warns first that the lights switch on at once", (c, 'action="/testphoto"' in h, "switch on the moment you press the button" in h, "refresh" in h), (200, True, True, False))
-check("..and describes what happens, step by step, with nothing ticked yet", (h.count("<li"), "&#10003;" in h, "&#9654;" in h, "first photo after the box starts also sets up the camera" in h), (3, False, False, False))
-check("..and says every test photo re-focuses", ("re-focuses and re-measures the light" in h, "Auto-calibration is turned off" in h), (True, False))
-check("..and says what to do if the box restarts", "restarts when the lights come on" in h, True)
+check("idle page has the button and warns first that the lights switch on", (c, 'action="/testphoto"' in h, "lights switch on during the photo" in h, "refresh" in h), (200, True, True, False))
+check("..and describes what happens, step by step", h.count("<li>"), 3)
+check("..and, never calibrated yet, says this photo re-focuses first", ("re-focuses and re-measures the light" in h, "saved focus and exposure" in h), (True, False))
 cam_csv_path = os.path.join(cust, "camera_settings.csv")
 saved_csv = open(cam_csv_path).read() if os.path.exists(cam_csv_path) else None
 open(cam_csv_path, "w").write("SETTING,VALUE,DETAILS\\nAutoCalibration,0,x\\n".replace("\\n", "\n"))
 c, h_off = req("GET", "/testphoto")
 check("with AutoCalibration off the page says the saved focus is kept, and does not promise a re-focus",
-      ("Auto-calibration is turned off" in h_off, "re-focuses and re-measures the light" in h_off), (True, False))
+      ("saved focus and exposure" in h_off, "re-focuses and re-measures the light" in h_off), (True, False))
 if saved_csv is None: os.remove(cam_csv_path)
 else: open(cam_csv_path, "w").write(saved_csv)
 c, body, hd = rawget("/testphoto")
@@ -161,8 +170,7 @@ check("GET alone never starts a photo", cam.status()["state"], "idle")
 code, _, hd = rawpost("/testphoto")
 check("the button starts it and returns to the page", (code, hd.get("location")), (303, "/testphoto"))
 c, h = req("GET", "/testphoto")
-check("while running the page refreshes itself and says the lights are on", (c, 'http-equiv="refresh"' in h, "The lights are on" in h), (200, True, True))
-check("..and shows which step it is on (the camera step, since the lights are already on)", (h.count("&#10003;"), h.count("&#9654;"), 'class="now"' in h), (1, 1, True))
+check("while running the page refreshes itself and warns about the lights", (c, 'http-equiv="refresh"' in h, "The lights may be on" in h), (200, True, True))
 check("a second press does not start another", rawpost("/testphoto")[0], 303)
 end = time.time() + 10
 while cam.status()["state"] == "running" and time.time() < end: time.sleep(0.1)
@@ -186,6 +194,42 @@ check("outside Debug mode the page explains, with no button", (c, "only work in 
 before = len(lights_off_calls)
 rawpost("/testphoto")
 check("..and pressing anyway (a stale page) starts nothing", (cam.status()["state"], len(lights_off_calls)), ("failed", before))
+debug_mode[0] = True
+
+# --- the look: header with the box name, breadcrumbs, a colour per section, home-screen icons
+c, h = req("GET", "/photos/" + NIGHT)
+check("every page has the header bar with the moth and the box name", ('class="bar"' in h, "/static/moth.png" in h, "TestMoth" in h), (True, True, True))
+check("breadcrumbs: Home > Photos > the night", ('href="/">Home</a>' in h, 'href="/photos">Photos</a>' in h, f"<b>{NIGHT}</b>" in h), (True, True, True))
+check("the photos pages have their own colour", wc.SECTIONS["photos"][2] in h and wc.SECTIONS["status"][2] not in h.split("<style>")[0], True)
+check("the home page groups its cards", all(g in req("GET", "/")[1] for g in ("Set up", "Check", "Look back")), True)
+for icon in ("/static/moth.png", "/static/icon-192.png", "/static/icon-512.png", "/apple-touch-icon.png"):
+    c, body, hd = rawget(icon)
+    check(f"icon {icon} is a PNG", (c, hd["content-type"], body[:4]), (200, "image/png", b"\x89PNG"))
+c, body, hd = rawget("/manifest.webmanifest")
+man = _json.loads(body)
+check("the manifest names the box and points at the icons", (c, man["name"], man["start_url"], len(man["icons"])), (200, "Mothbox TestMoth", "/", 2))
+check("pages link the manifest and the touch icon", all(x in req("GET", "/")[1] for x in ('rel="manifest"', 'rel="apple-touch-icon"')), True)
+check("only the listed icons are served", (rawget("/static/../web_config.py")[0], rawget("/static/nope.png")[0]), (404, 404))
+
+# --- the light test
+check("home links to the light test", "/lights" in req("GET", "/")[1], True)
+c, h = req("GET", "/lights")
+check("light page has one button per light, all off", (c, h.count('action="/lights/'), "Attract A1" in h, "Photo flash" in h, 'class="uv on"' in h), (200, 6, True, True, False))
+check("GET never switches anything", board.on, set())
+code, _, hd = rawpost("/lights/A2")
+check("a press switches that light and returns to the page", (code, hd.get("location"), board.on), (303, "/lights", {"A2"}))
+c, h = req("GET", "/lights")
+check("..and the page shows it lit, with the auto-off countdown and a refresh", ('class="uv on"' in h, "switches off by itself" in h, 'http-equiv="refresh"' in h), (True, True, True))
+rawpost("/lights/FLASH")
+check("the flash is a light like the others", board.on, {"A2", "FLASH"})
+rawpost("/lights/off")
+check("All off", board.on, set())
+check("an unknown light changes nothing", (rawpost("/lights/..%2Fetc")[0], board.on), (303, set()))
+debug_mode[0] = False
+c, h = req("GET", "/lights")
+check("outside Debug mode the page explains, with no buttons", ("only works in Debug mode" in h, 'action="/lights/' in h), (True, False))
+rawpost("/lights/A1")
+check("..and a press from a stale page switches nothing", board.on, set())
 debug_mode[0] = True
 check("status page never shows a secret", "hunter2" in st_html + req("GET", "/status.json")[1], False)
 check("camera editor served", req("GET", "/camera_settings_editor.html")[0], 200)

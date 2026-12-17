@@ -451,41 +451,167 @@ def render_status(info):
         draw.text((2, ry + 2), lab, font=lf, fill=BLACK)
         draw.text((vx, ry), fit(vs, val, WIDTH - vx - 2), font=vs, fill=BLACK)
 
-    # --- footer: mode tag + GPS + version, or mode tag + alert bar --------
+    draw_footer(draw, info)
+    return image
+
+
+def footer_left_text(info, f, room):
+    """
+    The footer's middle text. On a network with the web app running (net_info.py) it says
+    where to point a phone -- "NetworkName http://192.168.1.5" -- and when that is too
+    long the NAME is shortened, never the address. Otherwise the GPS position.
+    """
+    net = str(info.get("net") or "").strip()
+    if not net:
+        gps = format_gps(info.get("lat"), info.get("lon"))
+        return f"GPS {gps}" if gps else "no GPS"
+    name_part, _, addr = net.rpartition(" ")
+    if name_part and text_w(f, addr) < room:
+        return fit(f, name_part, room - text_w(f, " " + addr)) + " " + addr
+    return fit(f, net, room)
+
+
+def draw_footer(draw, info, left=None):
+    """
+    The bottom row (y 110-121): mode tag | network or GPS (or `left`) | model + version.
+    With alerts it becomes an inverted bar: mode tag | alerts | model + version, and the
+    alerts take the version's place only when they don't fit beside it.
+    """
+    lf = font("label")
     FOOT_Y = HEIGHT - 11
-    mode = str(get("mode") or "?").upper()
+    mode = str(info.get("mode") or "?").upper()
     mode = MODE_NAMES.get(mode, mode)
-    alerts = [str(a) for a in (get("alerts") or []) if a]
+    alerts = [str(a) for a in (info.get("alerts") or []) if a]
+    ver = f"{str(info.get('hw') or '').upper()} v{info.get('version', '?')}".strip()
+    ver_x = WIDTH - 1 - text_w(lf, ver)
     if alerts:
         # Inverted bar so it can't be mistaken for normal content; e-ink keeps
         # it up until the problem is fixed, unlike a blink pattern.
         draw.rectangle([0, FOOT_Y - 1, WIDTH, HEIGHT], fill=BLACK)
         x = tag(draw, 0, FOOT_Y, mode, inverted=True) + 4
         af = font("alert")
-        msg = fit(af, "  ".join("! " + a for a in alerts), WIDTH - x - 2)
+        full = "  ".join("! " + a for a in alerts)
+        right = ver_x - 6
+        if text_w(af, full) <= right - x - 2:
+            draw.text((ver_x, FOOT_Y + 1), ver, font=lf, fill=WHITE)
+        else:
+            right = WIDTH
+        msg = fit(af, full, right - x - 2)
         top, bottom = af.getbbox(msg)[1], af.getbbox(msg)[3]
         ty = FOOT_Y - 1 + (HEIGHT - (FOOT_Y - 1) - (bottom - top)) // 2 - top
-        draw.text((x + (WIDTH - x - text_w(af, msg)) / 2, ty), msg, font=af, fill=WHITE)
+        draw.text((x + (right - x - text_w(af, msg)) / 2, ty), msg, font=af, fill=WHITE)
     else:
         draw.line([(0, FOOT_Y - 1), (WIDTH, FOOT_Y - 1)], fill=BLACK)
-        x = tag(draw, 0, FOOT_Y, mode)
-        ver = f"{str(get('hw') or '').upper()} v{get('version', '?')}".strip()
-        # When the box is on a network (web config app, webapp/README.md) the footer tells the
-        # person where to point their phone -- "NetworkName 192.168.1.5" -- in place of the
-        # GPS text. Only ever the footer: there is no spare row anywhere else. A later
-        # render_network() screen with a QR code is the place for anything bigger.
-        net = str(get("net") or "").strip()
-        if net:
-            room = WIDTH - 1 - text_w(lf, ver) - (x + 4) - 6
-            # The address is what the person needs: when it is too long, shorten the NAME.
-            name_part, _, addr = net.rpartition(" ")
-            if name_part and text_w(lf, addr) < room:
-                net = fit(lf, name_part, room - text_w(lf, " " + addr)) + " " + addr
-            draw.text((x + 4, FOOT_Y + 1), fit(lf, net, room), font=lf, fill=BLACK)
-        else:
-            gps = format_gps(get("lat"), get("lon"))
-            draw.text((x + 4, FOOT_Y + 1), f"GPS {gps}" if gps else "no GPS", font=lf, fill=BLACK)
-        draw.text((WIDTH - 1 - text_w(lf, ver), FOOT_Y + 1), ver, font=lf, fill=BLACK)
+        x = tag(draw, 0, FOOT_Y, mode) + 4
+        text = fit(lf, left, ver_x - 6 - x) if left is not None else footer_left_text(info, lf, ver_x - 6 - x)
+        draw.text((x, FOOT_Y + 1), text, font=lf, fill=BLACK)
+        draw.text((ver_x, FOOT_Y + 1), ver, font=lf, fill=BLACK)
+
+
+# ---------------------------------------------------------------------------
+# Debug mode: how to reach the web app (QR codes)
+# ---------------------------------------------------------------------------
+QR_MAX_PX = 88        # tallest a code can be and still leave room for its caption and the footer
+QR_TOP = 3            # the panel edge is the top margin; every other side has a module or more of white
+
+
+def qr_image(text, max_px=QR_MAX_PX):
+    """
+    `text` as a 1-bit QR code (modules only: the layout leaves the white margin), as big as
+    fits in max_px with whole-pixel modules, so every module is the same size. None if that
+    would be under 2 px a module. Error correction is the highest the smallest grid allows
+    (qrcodegen raises it for free when there is room).
+    """
+    import qrcodegen
+    qr = qrcodegen.QrCode.encode_text(text, qrcodegen.QrCode.Ecc.LOW)
+    n = qr.get_size()
+    scale = max_px // n
+    if scale < 2:
+        return None
+    img = Image.new("1", (n * scale, n * scale), WHITE)
+    draw = ImageDraw.Draw(img)
+    for y in range(n):
+        for x in range(n):
+            if qr.get_module(x, y):
+                draw.rectangle([x * scale, y * scale, x * scale + scale - 1, y * scale + scale - 1], fill=BLACK)
+    return img
+
+
+def _qr_column(image, draw, x0, w, qr_text, step, caption):
+    """One half of the network screen: a QR code, and under it the step number and caption."""
+    qr = qr_image(qr_text) if qr_text else None
+    if qr is not None:
+        image.paste(qr, (x0 + (w - qr.width) // 2, QR_TOP + (QR_MAX_PX - 1 - qr.height) // 2))
+    _caption(draw, x0, w, 95, step, caption)
+
+
+def _caption(draw, x0, w, y, step, text):
+    """An inverted step number and the text after it, centred in the column."""
+    tf, lf = font("text"), font("label")
+    tag_w = text_w(lf, step) + 4
+    room = w - tag_w - 5
+    if text.startswith("http://") and text_w(tf, text) > room:
+        text = text[len("http://"):]          # the address matters more than the scheme
+    text = fit(tf, text, room)
+    x = x0 + (w - (tag_w + 3 + text_w(tf, text))) / 2
+    tag(draw, x, y + 1, step)
+    draw.text((x + tag_w + 3, y), text, font=tf, fill=BLACK)
+
+
+def render_network(info, net):
+    """
+    Debug mode: how to reach the web app, for a person holding a phone.
+    `net` is net_info.network_screen(); `info` is the status info (name, mode, hw, version, alerts).
+
+      hotspot   [1 join-wifi QR]  [2 open-page QR]   the box's own open network, then its address
+      wifi      1 the saved network's name  [2 open-page QR]   (never a QR with a saved password)
+      wired     1 'LAN cable'               [2 open-page QR]
+      waiting   no address yet: what is coming, and the hotspot's name
+    The open-page QR is all capitals (net_info.url_for), the smallest and sturdiest code.
+    The footer is the status screen's (mode, alerts, version), so alerts still show.
+    """
+    image, draw = new_canvas()
+    tf, vf = font("text"), font("value")
+    net = net or {}
+    LEFT_W = 120              # the address needs a few more pixels than the network name
+
+    if net.get("state") != "ready":
+        draw.rectangle([0, 0, WIDTH, 17], fill=BLACK)
+        bf = font("banner")
+        title = "WIFI STARTING..."
+        draw.text(((WIDTH - text_w(bf, title)) / 2, 3), title, font=bf, fill=WHITE)
+        lines = ["The Mothbox joins a saved wifi,",
+                 "or opens its own hotspot",
+                 str(net.get("hotspot") or "mothbox-<name>"),
+                 "within 2 minutes. This screen then",
+                 "shows how to connect a phone."]
+        for i, s in enumerate(lines):
+            f = vf if i == 2 else tf
+            s = fit(f, s, WIDTH - 6)
+            draw.text(((WIDTH - text_w(f, s)) / 2, 21 + i * 17), s, font=f, fill=BLACK)
+        draw_footer(draw, info, left=str(info.get("name") or ""))
+        return image
+
+    kind = net.get("kind")
+    if kind == "hotspot":
+        _qr_column(image, draw, 0, LEFT_W, net.get("qr_wifi"), "1", net.get("network", "?"))
+        hint = "AIRPLANE MODE ON, SCAN 1 THEN 2"
+    else:
+        # A saved network or a cable: no QR for joining (that would need the network's password).
+        lines = (["Join this wifi", "with your phone,", "then scan 2"] if kind == "wifi" else
+                 ["Plug a computer", "into the same", "network, open 2"])
+        lf = font("label")
+        tag_w = text_w(lf, "1") + 4
+        name = fit(vf, str(net.get("network") or "?"), LEFT_W - tag_w - 9)
+        x = (LEFT_W - (tag_w + 3 + text_w(vf, name))) / 2
+        tag(draw, x, 18, "1")
+        draw.text((x + tag_w + 3, 16), name, font=vf, fill=BLACK)
+        for i, s in enumerate(lines):
+            draw.text(((LEFT_W - text_w(tf, s)) / 2, 40 + i * 14), s, font=tf, fill=BLACK)
+        hint = str(info.get("name") or "")
+    _qr_column(image, draw, LEFT_W, WIDTH - LEFT_W, net.get("qr_url"), "2", net.get("url", "?"))
+    draw.line([(LEFT_W, 6), (LEFT_W, 86)], fill=BLACK)
+    draw_footer(draw, info, left=hint)
     return image
 
 

@@ -27,7 +27,9 @@ SIZES = {"thumb": (THUMB_PX, 65), "view": (PREVIEW_PX, 80)}      # name -> (long
 EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp")
 MAX_DECODE_MB = 60                 # a PNG/BMP bigger than this gets no thumbnail (JPEGs are always fine)
 CACHE_MAX_FILES = 3000             # prune down to 80 % of this
-MAX_AT_ONCE = 2                    # thumbnails made at the same time; the camera is more important
+AT_ONCE = {"thumb": 2, "view": 1}  # made at the same time. A 1600 px preview decodes a 64 MP JPEG at half size
+                                   # (~48 MB): one at a time on a 1 GB Pi, the camera is more important
+LISTING_MAX_AGE_S = 30             # a night's file list is re-read when its folder changes, or after this
 TIME_IN_NAME = re.compile(r"T(\d\d)-(\d\d)-(\d\d)")
 HDR_IN_NAME = re.compile(r"_(HDR\d+)\.[A-Za-z]+$")
 DATE_IN_NIGHT = re.compile(r"(\d{4}-\d\d-\d\d)$")
@@ -76,7 +78,10 @@ class Photos:
     def __init__(self, roots, cache_dir):
         self.roots = [str(r) for r in roots]
         self.cache_dir = str(cache_dir)
-        self._busy = threading.Semaphore(MAX_AT_ONCE)
+        self._busy = {kind: threading.Semaphore(n) for kind, n in AT_ONCE.items()}
+        self._listings = {}                # night folder path -> (mtime_ns, read at, files)
+        self._listing_lock = threading.Lock()
+        self.clock = time.monotonic
 
     # ---- what is there
     def _night_dirs(self):
@@ -96,10 +101,31 @@ class Photos:
         """[(night name, photo count)], newest night first. Empty folders are left out."""
         out = []
         for name, dirs in self._night_dirs().items():
-            n = len({f[0] for d in dirs for f in _real_files(d)})
+            n = len({f[0] for d in dirs for f in self._files(d)})
             if n:
                 out.append((name, n))
         return sorted(out, key=lambda t: night_sort_key(t[0]), reverse=True)
+
+    def _files(self, folder):
+        """
+        _real_files(folder), remembered. A night's grid asks for hundreds of thumbnails, and
+        each one is looked up in the listing: re-reading a folder of thousands of photos for
+        every one of them was the slow part. The list is read again when the folder changes
+        (a photo added or removed changes its mtime) or after LISTING_MAX_AGE_S.
+        """
+        try:
+            mtime = os.stat(folder).st_mtime_ns
+        except OSError:
+            return []
+        now = self.clock()
+        with self._listing_lock:
+            hit = self._listings.get(folder)
+            if hit and hit[0] == mtime and now - hit[1] < LISTING_MAX_AGE_S:
+                return hit[2]
+        files = _real_files(folder)
+        with self._listing_lock:
+            self._listings[folder] = (mtime, now, files)
+        return files
 
     def photos(self, night):
         """[{name, size, mtime}] of one night, newest first; None if there is no such night."""
@@ -108,7 +134,7 @@ class Photos:
             return None
         files = {}
         for d in dirs:
-            for name, size, mtime in _real_files(d):
+            for name, size, mtime in self._files(d):
                 files[name] = dict(name=name, size=size, mtime=mtime, path=os.path.join(d, name))
         return sorted(files.values(), key=lambda p: p["name"], reverse=True)
 
@@ -117,7 +143,13 @@ class Photos:
         items = self.photos(night)
         for p in items or []:
             if p["name"] == name:
-                return p
+                # The listing may be a few seconds old: a file rewritten in place (no change to
+                # its folder) must still get a fresh size and time, so its thumbnail is remade.
+                try:
+                    st = os.stat(p["path"], follow_symlinks=False)
+                except OSError:
+                    return None
+                return dict(p, size=st.st_size, mtime=st.st_mtime)
         return None
 
     # ---- thumbnails and previews
@@ -135,7 +167,7 @@ class Photos:
             return dst
         if not item["name"].lower().endswith((".jpg", ".jpeg")) and item["size"] > MAX_DECODE_MB * 1e6:
             return None
-        with self._busy:
+        with self._busy[kind]:
             if os.path.exists(dst):                              # another request made it while we waited
                 return dst
             try:

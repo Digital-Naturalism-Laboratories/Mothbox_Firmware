@@ -34,7 +34,11 @@ check("only connected wifi/ethernet kept", dev, {"wlan0": ("connected", "FieldNe
 
 links = ni.build_links(dev, {"wlan0": "192.168.1.5"})
 check("wifi client", links, [{"iface": "wlan0", "kind": "wifi", "name": "FieldNet", "ip": "192.168.1.5"}])
-check("footer for wifi client", ni.footer_text(links), "FieldNet 192.168.1.5")
+NOLOOK = lambda profile: ""          # no nmcli on a dev machine: the profile name is used
+check("footer for wifi client", ni.footer_text(links, lookup=NOLOOK), "FieldNet http://192.168.1.5")
+check("footer uses the real network name, not the profile name",
+      ni.footer_text(ni.build_links({"wlan0": ("connected", "preconfigured")}, {"wlan0": "192.168.1.5"}),
+                     lookup=lambda p: "Radio snack" if p == "preconfigured" else ""), "Radio snack http://192.168.1.5")
 
 hot = ni.build_links(ni.parse_nmcli_devices("wlan0:wifi:connected:AccessPopup\n"), {"wlan0": "10.42.0.1"})
 check("hotspot recognised by profile name", hot[0]["kind"], "hotspot")
@@ -45,7 +49,7 @@ check("wired listed first", [l["iface"] for l in both], ["eth0", "wlan0"])
 check("wired link kind", both[0]["kind"], "wired")
 
 check("no address yet -> no link", ni.build_links({"wlan0": ("connected", "FieldNet")}, {}), [])
-check("offline footer is empty", ni.footer_text([]), "")
+check("offline footer is empty", ni.footer_text([], lookup=NOLOOK), "")
 check("garbage input does not raise", (ni.parse_nmcli_devices("???"), ni.parse_ip_addrs(None)), ({}, {}))
 check("profile name containing a colon", ni.parse_nmcli_devices("wlan0:wifi:connected:My\\:Net\n"), {"wlan0": ("connected", "My:Net")})
 check("signature changes with the address",
@@ -71,8 +75,8 @@ pf = os.path.join(tempfile.mkdtemp(), "port")
 check("no port file -> web app not running", ni.web_port(pf), None)
 open(pf, "w").write("8080")
 check("port file read", ni.web_port(pf), 8080)
-check("footer adds a non-default port", ni.footer_text(links, 8080), "FieldNet 192.168.1.5:8080")
-check("footer omits port 80", ni.footer_text(links, 80), "FieldNet 192.168.1.5")
+check("footer adds a non-default port", ni.footer_text(links, 8080, lookup=NOLOOK), "FieldNet http://192.168.1.5:8080")
+check("footer omits port 80", ni.footer_text(links, 80, lookup=NOLOOK), "FieldNet http://192.168.1.5")
 
 # --- per-box hotspot name
 check("hotspot name from the box name", ni.hotspot_ssid_for("nastyMara"), "mothbox-nastyMara")
@@ -104,6 +108,36 @@ calls.clear()
 ni.apply_hotspot_name("nastyMara", sf, run=fake_run("", ""))
 check("no profile yet: left for accesspopup to create", any(c[2:3] == ["modify"] for c in calls), False)
 check("unwritable state dir: returns '' and does not raise", ni.apply_hotspot_name("x", "/proc/nope/x.txt", run=fake_run("", "")), "")
+
+# --- the Debug-mode network screen (QR codes)
+check("QR address is all capitals with a slash (compact alphanumeric QR)", ni.url_for("192.168.50.5", 80, qr=True), "HTTP://192.168.50.5/")
+check("printed address", ni.url_for("192.168.50.5"), "http://192.168.50.5")
+check("QR address with another port", ni.url_for("10.0.0.2", 8080, qr=True), "HTTP://10.0.0.2:8080/")
+hot_links = ni.build_links(ni.parse_nmcli_devices("wlan0:wifi:connected:AccessPopup\n"), {"wlan0": "192.168.50.5"})
+scr = ni.network_screen(hot_links, 80, lookup=lambda p: "mothbox-nastyMara")
+check("hotspot screen", scr, dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://192.168.50.5",
+                                  qr_url="HTTP://192.168.50.5/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;"))
+cli = ni.network_screen(links, 80, lookup=lambda p: "FieldNet")
+check("a saved network never gets a join-wifi QR (it would need its password)", "qr_wifi" in cli, False)
+check("saved network screen names the network", (cli["kind"], cli["network"]), ("wifi", "FieldNet"))
+check("wired screen", ni.network_screen(both, 80, lookup=NOLOOK)["network"], "LAN cable")
+check("web app not running -> off", ni.network_screen(links, None), dict(state="off"))
+check("no address yet -> waiting", ni.network_screen([], 80), dict(state="waiting"))
+check("wifi QR escapes reserved characters", ni.wifi_qr_text('a;b,c:d"e\\f'), 'WIFI:T:nopass;S:a\\;b\\,c\\:d\\"e\\\\f;;')
+
+# --- Debug: the hotspot is kept steady (AccessPopup rescans paused once)
+paused, logged = [], []
+keeper = ni.hotspot_keeper(is_hotspot=iter([False, True, True]).__next__, pause=lambda: paused.append(1) or True,
+                           log=lambda *a, **k: logged.append(a[0]))
+for _ in range(3):
+    keeper("x")
+check("rescans paused once, only when the hotspot is up", len(paused), 1)
+check("and it is logged", "paused until the next boot" in logged[0], True)
+check("pause asks systemd to stop the AccessPopup timer",
+      ni.pause_hotspot_rescan(run=lambda cmd: 0 if cmd == ["systemctl", "stop", "AccessPopup.timer"] else 1), True)
+each_seen = []
+ni.watch(lambda: None, current=lambda: "A 1", sleep=lambda s: None, max_checks=2, each=each_seen.append)
+check("watch runs `each` after every poll", each_seen, ["A 1", "A 1"])
 
 if failures:
     print(f"\n{failures} check(s) FAILED")

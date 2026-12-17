@@ -2,10 +2,9 @@
 """
 box_status.py -- what the Mothbox is doing, for the web app's Status page.
 
-Shows the same facts as the e-ink screen (UpdateDisplay.py), plus a few that the
-screen has no room for. UpdateDisplay.py runs its code on import, so it cannot be
-imported; this module reads the same files and formats them with the same helpers
-(display_render.format_*), so the two screens agree.
+Shows the same facts as the e-ink screen, plus a few that the screen has no room for.
+Both read the box through ../box_info.py (control files, battery, alerts, photo counts)
+and format with the same helpers (display_render.format_*), so the two screens agree.
 
     gather(state_dir, settings_csv) -> {"alerts": [...], "sections": [{"title", "rows": [[label, value], ...]}], "updated": epoch}
 
@@ -15,7 +14,6 @@ phone refreshing the page does not hammer the SD card or the I2C bus.
 
     python3 box_status.py            # print the status of this box
 """
-import csv
 import json
 import os
 import shutil
@@ -28,9 +26,9 @@ sys.path.insert(0, PARENT)
 sys.path.insert(0, HERE)
 
 import display_render as dr
+import box_info
+from box_info import read_control, read_settings, battery_percent, count_photos, read_power, _float
 
-PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".heic"}
-PHOTO_DIRS = ("/home/pi/Desktop/Mothbox/photos", "/home/pi/Desktop/Mothbox/photos_backedup")
 CACHE_PHOTOS_S = 120                    # os.walk over thousands of photos is slow on an SD card
 CACHE_POWER_S = 10
 UNKNOWN = "?"
@@ -54,82 +52,11 @@ def cached(key, ttl_s, fn, now=None):
 
 
 # ------------------------------------------------------------------- readers
-
-def read_control(state_dir, name, key, default=""):
-    """key=value control file; the ext4 copy first, the legacy boot copy second (as UpdateDisplay does)."""
-    paths = [os.path.join(state_dir, name)]
-    try:
-        import mothbox_paths
-        paths.append(str(mothbox_paths.resolve_read(os.path.join(state_dir, name))))
-    except Exception:
-        pass
-    for p in paths:
-        try:
-            with open(p) as f:
-                for line in f:
-                    if "=" in line:
-                        k, v = line.strip().split("=", 1)
-                        if k.strip() == key:
-                            return v.strip()
-            return default
-        except OSError:
-            continue
-    return default
-
-
-def read_settings(settings_csv):
-    out = {}
-    try:
-        with open(settings_csv, newline="", encoding="utf-8-sig") as f:
-            for row in csv.DictReader(f):
-                if row.get("SETTING"):
-                    out[row["SETTING"].strip()] = (row.get("VALUE") or "").strip()
-    except OSError:
-        pass
-    return out
-
-
-def _float(v, default=None):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return default
-
-
-def battery_percent(voltage, v20, v80):
-    """v20 -> 20 %, v80 -> 80 %, linear, clamped 0-100 (same formula as UpdateDisplay.py). None if unknown."""
-    if voltage is None or voltage < 0 or v20 is None or v80 is None or v20 == v80:
-        return None
-    return max(0.0, min(100.0, 20 + (voltage - v20) * 60 / (v80 - v20)))
-
-
-def count_photos(folders=PHOTO_DIRS):
-    n = 0
-    for folder in folders:
-        for _root, _dirs, files in os.walk(folder):
-            n += sum(1 for f in files if os.path.splitext(f)[1].lower() in PHOTO_EXTENSIONS)
-    return n
-
-
-def read_power():
-    import mothbox_hw
-    p = mothbox_hw.read_power()
-    return dict(voltage=_float(p.get("voltage_v"), -1), current=_float(p.get("current_a")), sensor=p.get("sensor"),
-                hw=mothbox_hw.get_hardware())
-
+# (read_control, read_settings, battery_percent, count_photos, read_power: box_info.py)
 
 def usb_drives():
-    import psutil
-    out = []
-    for part in psutil.disk_partitions():
-        if (part.mountpoint.startswith("/media") or part.mountpoint.startswith("/mnt")) and "mmcblk" not in part.device:
-            try:
-                u = shutil.disk_usage(part.mountpoint)
-            except OSError:
-                continue
-            if u.total // 2**30:
-                out.append(dict(free_gb=u.free / 2**30, total_gb=u.total / 2**30))
-    return out
+    """The USB drives' space (box_info.usb_drives without the slow photo count)."""
+    return box_info.usb_drives(None)
 
 
 def uptime_s():
@@ -168,26 +95,8 @@ def format_ago(then, now):
 # ------------------------------------------------------------------- gather
 
 def alerts_for(state_dir):
-    """The alert bar's messages, most important first -- the same sources as UpdateDisplay.py."""
-    alerts = []
-    if read_control(state_dir, "camera.txt", "camera", "ok").lower() == "missing":
-        alerts.append("CAMERA DISCONNECTED")
-    try:
-        import session
-        health = session.read_health()
-        if health:
-            alerts.append(health)
-    except Exception:
-        pass
-    try:
-        import clock_battery
-        alerts.extend(clock_battery.display_alerts(state_dir))
-    except Exception:
-        pass
-    errs = read_control(state_dir, "schedule_errors.txt", "errors", "")
-    if errs:
-        alerts.append("SCHEDULE ERROR: " + errs.replace(",", ", "))
-    return alerts
+    """The alert bar's messages, most important first -- exactly the e-ink screen's (box_info.alerts)."""
+    return box_info.alerts(state_dir)
 
 
 def network_rows():
@@ -223,12 +132,8 @@ def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=RE
     if power is READ:
         power = cached("power", CACHE_POWER_S, read_power) or dict(voltage=-1, current=None, sensor=None, hw=None)
     volts = power.get("voltage", -1)
-    pct = battery_percent(volts, _float(settings.get("bat_20perVolts"), 11.0), _float(settings.get("bat_80perVolts"), 12.0))
-    try:
-        import mothbox_exif
-        has_battery = dr.shows_battery(mothbox_exif.load_device_from_settings(settings_csv))
-    except Exception:
-        has_battery = True
+    pct = battery_percent(volts, *box_info.battery_range(settings))
+    has_battery = box_info.shows_battery(settings_csv)
     power_rows = []
     if volts is not None and volts >= 0:
         power_rows.append(["Input voltage", f"{volts:.2f} V"])

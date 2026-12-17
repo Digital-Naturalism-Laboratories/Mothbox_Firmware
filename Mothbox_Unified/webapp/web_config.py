@@ -8,11 +8,18 @@ in the modes that have wifi: DEBUG, PARTY and HI POWER. A phone on the box's
 hotspot -- or any laptop on the same LAN or wired network -- opens the box's
 address (shown on the e-ink footer) and gets:
 
-    /                                home page: links to the two editors
+    /                                home page
     /camera_settings_editor.html     the existing single-file editors,
     /mothbox_settings_editor.html    served as they are
     /camera_settings.csv             GET = read, PUT = save (what the editors
     /mothbox_settings.csv            already do when opened over http)
+    /status, /status.json            what the box is doing (box_status.py)
+    /photos/..., /img/...            the photos (photo_browser.py)
+    /logs/...                        the log files (log_browser.py)
+    /testphoto, /lights              Debug mode: a test photo, the light test (POST acts)
+    /pin, /login, /logout            the optional PIN
+    /static/*.png, /apple-touch-icon.png, /manifest.webmanifest
+                                     icons for a phone's home screen (no sign-in)
 
 Nothing else is served: the allowlist is exact, so there is no path to traverse.
 Why it is built this way, and how to change it: README.md in this folder.
@@ -43,6 +50,7 @@ Run by hand for testing:
 import argparse
 import contextlib
 import csv
+import errno
 import fcntl
 import hmac
 import mimetypes
@@ -64,6 +72,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))          # .../Mothbox/webapp
 PARENT = os.path.dirname(HERE)                             # .../Mothbox: net_info, display_render, mothbox_paths ...
 sys.path.insert(0, PARENT)
 sys.path.insert(0, HERE)
+import light_test
 import log_browser
 import photo_browser
 import take_test_photo
@@ -94,6 +103,11 @@ MAX_FORM = 4096
 PAGES = {                                      # URL path -> (file name, content type)
     "/camera_settings_editor.html":  ("camera_settings_editor.html",  "text/html; charset=utf-8"),
     "/mothbox_settings_editor.html": ("mothbox_settings_editor.html", "text/html; charset=utf-8"),
+}
+STATIC_DIR = os.path.join(HERE, "static")
+STATIC = {                                     # URL path -> file in webapp/static/ (no sign-in: icons only)
+    "/static/moth.png": "moth.png", "/static/icon-192.png": "icon-192.png", "/static/icon-512.png": "icon-512.png",
+    "/apple-touch-icon.png": "apple-touch-icon.png",
 }
 CSVS = {                                       # URL path -> file name
     "/camera_settings.csv":  "camera_settings.csv",
@@ -344,35 +358,113 @@ class Store:
 
 
 # ----------------------------------------------------------------------- pages
+#
+# One look for every page: a coloured bar with the moth and the box's name (tap it for Home),
+# a breadcrumb trail, then the page. Each part of the app has its own colour, so a glance
+# says where you are. Colours, light and dark, follow the settings editors (*_editor.html).
+
+SECTIONS = {             # section -> (breadcrumb label, link, accent colour)
+    "home":     ("Home", "/", "#5b2a86"),
+    "settings": ("Settings", None, "#3f7d5c"),
+    "status":   ("Status", "/status", "#2b5c8a"),
+    "photos":   ("Photos", "/photos", "#8a5a12"),
+    "logs":     ("Logs", "/logs", "#4f5b66"),
+    "test":     ("Tests", None, "#a5361f"),
+    "pin":      ("PIN", "/pin", "#6b4f8a"),
+}
 
 STYLE = """
- body{font-family:system-ui,sans-serif;margin:0;padding:1.2rem;background:#f4f1ea;color:#222;max-width:34rem;margin:auto}
- h1{margin:.2rem 0 1rem}
- a.card,button.card{display:block;width:100%;box-sizing:border-box;padding:1.1rem;margin:.8rem 0;border:0;border-radius:.7rem;
-        background:#fff;color:#222;text-decoration:none;box-shadow:0 1px 3px #0003;font:inherit;font-size:1.15rem;text-align:left}
- a.card small{display:block;color:#666;font-size:.85rem;margin-top:.25rem}
+ :root{--bg:#f6f5f2;--panel:#fff;--ink:#1d2321;--muted:#64706c;--line:#d9d6cf;--bad:#fdecea;--badink:#b3261e;--good:#e5f2ea;--goodink:#2f6f4f}
+ @media (prefers-color-scheme:dark){:root{--bg:#14181a;--panel:#1c2124;--ink:#e7e9e7;--muted:#9aa5a1;--line:#333b3e;--bad:#3a1c19;--badink:#ff9b92;--good:#18301f;--goodink:#7fc79f}}
+ *{box-sizing:border-box}
+ body{font:16px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+ header.bar{background:var(--accent);color:#fff;padding:.55rem 1rem;position:sticky;top:0;z-index:5}
+ header.bar a{color:#fff;text-decoration:none;display:flex;align-items:center;gap:.55rem;font-size:1.05rem;max-width:34rem;margin:auto}
+ header.bar img{width:30px;height:30px;image-rendering:pixelated;background:#fff;border-radius:6px;padding:2px}
+ nav.crumbs{max-width:34rem;margin:.7rem auto 0;padding:0 1rem;font-size:.9rem;color:var(--muted)}
+ nav.crumbs a{color:var(--accent);text-decoration:none;font-weight:600}nav.crumbs span{margin:0 .35rem}
+ main{max-width:34rem;margin:auto;padding:.3rem 1rem 3rem}
+ h1{margin:.4rem 0 1rem;font-size:1.45rem}h1.small{font-size:1.1rem;word-break:break-all}
+ h2{font-size:.8rem;color:var(--muted);margin:1.5rem 0 .35rem;text-transform:uppercase;letter-spacing:.07em}
+ a.card,button.card{display:block;width:100%;padding:.95rem 1rem;margin:.6rem 0;border:0;border-left:6px solid var(--c,var(--accent));
+        border-radius:.6rem;background:var(--panel);color:var(--ink);text-decoration:none;box-shadow:0 1px 3px #0003;font:inherit;font-size:1.1rem;text-align:left;cursor:pointer}
+ a.card small,button.card small{display:block;color:var(--muted);font-size:.85rem;margin-top:.15rem}
  label{display:block;margin:.9rem 0 .25rem}
- input{width:100%;box-sizing:border-box;padding:.8rem;font-size:1.2rem;border:1px solid #999;border-radius:.5rem}
- button.go{margin-top:1rem;padding:.9rem 1.4rem;font-size:1.1rem;border:0;border-radius:.5rem;background:#2a6;color:#fff}
- .msg{padding:.7rem;border-radius:.5rem;margin:.8rem 0}.bad{background:#fdd}.good{background:#dfd}
- h2{font-size:1rem;color:#666;margin:1.4rem 0 .3rem;text-transform:uppercase;letter-spacing:.05em}
- table{width:100%;border-collapse:collapse;background:#fff;border-radius:.6rem;box-shadow:0 1px 3px #0003}
- th{text-align:left;font-weight:normal;color:#666;padding:.55rem .8rem;width:40%}td{padding:.55rem .8rem}tr+tr{border-top:1px solid #eee}
+ input{width:100%;padding:.8rem;font-size:1.2rem;border:1px solid var(--line);border-radius:.5rem;background:var(--panel);color:var(--ink)}
+ button.go{margin-top:1rem;padding:.9rem 1.4rem;font-size:1.1rem;border:0;border-radius:.5rem;background:var(--accent);color:#fff;cursor:pointer}
+ .msg{padding:.7rem .8rem;border-radius:.5rem;margin:.8rem 0}.bad{background:var(--bad);color:var(--badink)}.good{background:var(--good);color:var(--goodink)}
+ table{width:100%;border-collapse:collapse;background:var(--panel);border-radius:.6rem;box-shadow:0 1px 3px #0003}
+ th{text-align:left;font-weight:normal;color:var(--muted);padding:.55rem .8rem;width:40%}td{padding:.55rem .8rem}tr+tr{border-top:1px solid var(--line)}
  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(7rem,1fr));gap:.5rem}
- a.th{display:block;background:#fff;border-radius:.4rem;box-shadow:0 1px 3px #0003;text-decoration:none;color:#222;font-size:.75rem;text-align:center;overflow:hidden}
- a.th img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;background:#ddd}a.th span{display:block;padding:.25rem}
- pre.log{white-space:pre-wrap;word-break:break-word;font:.72rem/1.35 ui-monospace,monospace;background:#fff;padding:.6rem;border-radius:.4rem;box-shadow:0 1px 3px #0003}
- img.big{width:100%;height:auto;border-radius:.4rem;background:#ddd}h1.small{font-size:1.1rem}
- ol.steps{padding-left:1.4rem}ol.steps li{margin:.5rem 0}ol.steps li.done{color:#666}ol.steps li.now{font-weight:bold}
- .soon,.net,.hint{color:#666;font-size:.9rem}.net{margin-top:1.6rem}
+ a.th{display:block;background:var(--panel);border-radius:.4rem;box-shadow:0 1px 3px #0003;text-decoration:none;color:var(--ink);font-size:.75rem;text-align:center;overflow:hidden}
+ a.th img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;background:var(--line)}a.th span{display:block;padding:.25rem}
+ pre.log{white-space:pre-wrap;word-break:break-word;font:.72rem/1.35 ui-monospace,monospace;background:var(--panel);padding:.6rem;border-radius:.4rem;box-shadow:0 1px 3px #0003}
+ img.big{width:100%;height:auto;border-radius:.4rem;background:var(--line)}
+ ol.steps{padding-left:1.4rem}ol.steps li{margin:.5rem 0}
+ .lights{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;margin:1rem 0}
+ .lights button{width:100%;min-height:6.5rem;border-radius:.8rem;border:3px solid var(--line);background:var(--panel);color:var(--ink);
+        font:inherit;font-size:1.15rem;font-weight:600;cursor:pointer;padding:.6rem}
+ .lights button small{display:block;font-size:.85rem;font-weight:normal;color:var(--muted);margin-top:.3rem}
+ .lights button.on{background:#f2c200;border-color:#b58f00;color:#1d2321}.lights button.on small{color:#4a3d00}
+ .lights button.uv.on{background:#7b3fd1;border-color:#4b1f8f;color:#fff}.lights button.uv.on small{color:#e6d9ff}
+ .lights form:last-child:nth-child(odd){grid-column:1/-1}
+ .hint{color:var(--muted);font-size:.9rem}.net{margin-top:1.6rem}
 """
 
+_box_name_source = [lambda: ""]          # make_handler() points this at the box's name.txt
 
-def page(title, body, head=""):
+
+def head_links():
+    """Icons, so the app can be put on a phone's home screen (the hotspot address never changes)."""
+    return ('<link rel="icon" href="/static/moth.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+            '<link rel="manifest" href="/manifest.webmanifest">')
+
+
+def page(title, body, head="", section="home", crumbs=()):
+    """
+    A whole page. `section` picks the colour; `crumbs` are the steps after Home, as (label, link)
+    pairs -- the last one is where you are (its link may be None).
+    """
+    try:
+        name = _box_name_source[0]() or ""
+    except Exception:
+        name = ""
+    accent = SECTIONS.get(section, SECTIONS["home"])[2]
+    trail = ""
+    if crumbs:
+        parts = ['<a href="/">Home</a>']
+        for i, (label, link) in enumerate(crumbs):
+            last = i == len(crumbs) - 1
+            parts.append(f"<b>{html.escape(label)}</b>" if last or not link else
+                         f'<a href="{html.escape(link)}">{html.escape(label)}</a>')
+        trail = '<nav class="crumbs">' + "<span>&rsaquo;</span>".join(parts) + "</nav>"
     return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>{html.escape(title)}</title>{head}<style>{STYLE}</style></head><body>{body}</body></html>'
-            ).encode("utf-8")
+            f'<meta name="theme-color" content="{accent}">{head_links()}'
+            f'<title>{html.escape(title)}</title>{head}<style>{STYLE}</style></head>'
+            f'<body style="--accent:{accent}">'
+            f'<header class="bar"><a href="/"><img src="/static/moth.png" alt="">'
+            f'<span>Mothbox <b>{html.escape(name)}</b></span></a></header>'
+            f'{trail}<main>{body}</main></body></html>').encode("utf-8")
+
+
+def manifest(name):
+    """The web app manifest: the home-screen name and icons."""
+    short = f"Mothbox {name}".strip()
+    return json.dumps({
+        "name": short, "short_name": short[:12], "start_url": "/", "display": "standalone",
+        "background_color": "#f6f5f2", "theme_color": SECTIONS["home"][2],
+        "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                  {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}],
+    }, indent=1)
+
+
+def card(href, title, sub, section, method="get"):
+    c = SECTIONS[section][2]
+    if method == "post":
+        return (f'<form method="post" action="{href}"><button class="card" style="--c:{c}">{title}'
+                f'<small>{sub}</small></button></form>')
+    return f'<a class="card" style="--c:{c}" href="{href}">{title}<small>{sub}</small></a>'
 
 
 def home_page(name="", pin_on=False):
@@ -381,29 +473,29 @@ def home_page(name="", pin_on=False):
         import net_info
         links = net_info.get_links()
         if links:
-            net = "Reachable at: " + ", ".join(
-                f"http://{l['ip']}/ ({html.escape(l['name'] or l['kind'])})" for l in links)
+            net = "This Mothbox is at: " + ", ".join(
+                f"http://{l['ip']}/ ({html.escape(net_info.link_label(l))})" for l in links)
     except Exception:
         pass
-    pin_line = ("PIN is <b>on</b>" if pin_on else "PIN is <b>off</b> &mdash; anyone on this network can change settings")
-    signout = ('<form method="post" action="/logout"><button class="card">Sign out</button></form>' if pin_on else "")
+    pin_line = ("A PIN is <b>on</b>: phones must sign in." if pin_on else
+                "<b>No PIN</b>: anyone on this network can change the settings. Set one here.")
     return page("Mothbox", f"""
 <h1>Mothbox {html.escape(name)}</h1>
-<a class="card" href="/mothbox_settings_editor.html">Mothbox settings
-  <small>Name, schedule, time zone, power, wifi, cloud upload</small></a>
-<a class="card" href="/camera_settings_editor.html">Camera settings
-  <small>Focus, exposure, calibration, image format</small></a>
-<a class="card" href="/status">Box status
-  <small>Mode, schedule, power, storage, last photo, network</small></a>
-<a class="card" href="/photos">Photos
-  <small>Browse the nights, see thumbnails, download full-size photos</small></a>
-<a class="card" href="/testphoto">Test photo
-  <small>Take a photo now to check the view and focus. Debug mode only; the UV lights switch on when you press the button</small></a>
-<a class="card" href="/logs">Logs
-  <small>Read the box's log files on the phone, or download them</small></a>
-<a class="card" href="/pin">Web app PIN<small>{pin_line}</small></a>
-{signout}
-<p class="net">{net}</p>""")
+<h2>Set up</h2>
+{card("/mothbox_settings_editor.html", "Mothbox settings", "Name, schedule, time zone, power, wifi, cloud upload", "settings")}
+{card("/camera_settings_editor.html", "Camera settings", "Focus, exposure, calibration, image format", "settings")}
+<h2>Check</h2>
+{card("/status", "Status", "What the box is doing: mode, schedule, battery, storage, alerts", "status")}
+{card("/testphoto", "Take a test photo", "One photo now, shown here, to check the view and focus (Debug mode)", "test")}
+{card("/lights", "Light test", "Switch each light on and off by itself (Debug mode)", "test")}
+<h2>Look back</h2>
+{card("/photos", "Photos", "Browse the nights, see and download photos", "photos")}
+{card("/logs", "Logs", "Read or download the box's log files", "logs")}
+<h2>Access</h2>
+{card("/pin", "Web app PIN", pin_line, "pin")}
+{card("/logout", "Sign out", "Sign this phone out", "pin", method="post") if pin_on else ""}
+<p class="hint net">{net}</p>
+<p class="hint">Tip: add this page to your phone's home screen. On the box's own hotspot it is always at the same address.</p>""")
 
 
 def status_page(st):
@@ -414,21 +506,22 @@ def status_page(st):
         "</table>" for sec in st.get("sections", []))
     when = time.strftime("%H:%M:%S", time.localtime(st.get("updated", time.time())))
     return page("Mothbox status", f"""
-<p><a href="/">&larr; Home</a></p>
-<h1>{html.escape(st.get("name", ""))} status</h1>
+<h1>Status</h1>
 {alerts}{sections}
 <p class="hint">Updated {when}. This page refreshes itself every 30 seconds.
-<a href="/status.json">As JSON</a></p>""", head='<meta http-equiv="refresh" content="30">')
+<a href="/status.json">As JSON</a></p>""", head='<meta http-equiv="refresh" content="30">',
+                section="status", crumbs=[("Status", None)])
 
 
 def nights_page(nights):
     if not nights:
         body = '<p class="hint">No photos on the box yet.</p>'
     else:
+        c = SECTIONS["photos"][2]
         body = "".join(
-            f'<a class="card" href="/photos/{quote(n, safe="")}">{html.escape(n)}'
-            f'<small>{c} photo{"" if c == 1 else "s"}</small></a>' for n, c in nights)
-    return page("Mothbox photos", f'<p><a href="/">&larr; Home</a></p><h1>Photos</h1>{body}')
+            f'<a class="card" style="--c:{c}" href="/photos/{quote(n, safe="")}">{html.escape(n)}'
+            f'<small>{n_ph} photo{"" if n_ph == 1 else "s"}</small></a>' for n, n_ph in nights)
+    return page("Mothbox photos", f'<h1>Photos</h1>{body}', section="photos", crumbs=[("Photos", None)])
 
 
 def grid_page(night, items):
@@ -439,20 +532,18 @@ def grid_page(night, items):
         f'<span>{html.escape(photo_browser.caption(p["name"]))}</span></a>' for p in items)
     count = f'{len(items)} photo{"" if len(items) == 1 else "s"}, newest first'
     return page(f"Photos {night}", f"""
-<p><a href="/photos">&larr; All nights</a></p>
-<h1>{html.escape(night)}</h1><p class="hint">{count}. Tap a photo to see it or download it.</p>
-<div class="grid">{cells}</div>""")
+<h1 class="small">{html.escape(night)}</h1><p class="hint">{count}. Tap a photo to see it or download it.</p>
+<div class="grid">{cells}</div>""", section="photos", crumbs=[("Photos", "/photos"), (night, None)])
 
 
 def viewer_page(night, p):
     n, f = quote(night, safe=""), quote(p["name"], safe="")
     return page(p["name"], f"""
-<p><a href="/photos/{n}">&larr; {html.escape(night)}</a></p>
 <h1 class="small">{html.escape(photo_browser.caption(p["name"]))}</h1>
 <a href="/img/full/{n}/{f}"><img class="big" alt="{html.escape(p["name"])}" src="/img/view/{n}/{f}"></a>
-<a class="card" href="/img/download/{n}/{f}" download="{html.escape(p["name"])}">Download full size
-  <small>{html.escape(p["name"])} &middot; {photo_browser.format_size(p["size"])}</small></a>
-<p class="hint"><a href="/img/full/{n}/{f}">Open the full-size photo in the browser</a> (large: it may take a while on a phone).</p>""")
+{card(f"/img/download/{n}/{f}", "Download full size", f'{html.escape(p["name"])} &middot; {photo_browser.format_size(p["size"])}', "photos").replace('<a ', f'<a download="{html.escape(p["name"])}" ', 1)}
+<p class="hint"><a href="/img/full/{n}/{f}">Open the full-size photo in the browser</a> (large: it may take a while on a phone).</p>""",
+                section="photos", crumbs=[("Photos", "/photos"), (night, f"/photos/{n}"), (photo_browser.caption(p["name"]), None)])
 
 
 def _when(epoch):
@@ -463,58 +554,39 @@ def logs_page(files, now):
     if not files:
         body = '<p class="hint">No log files yet.</p>'
     else:
-        body = "".join(
-            f'<a class="card" href="/logs/{quote(f["name"], safe="")}">{html.escape(f["name"])}'
-            f'<small>{photo_browser.format_size(f["size"])} &middot; last written {_when(f["mtime"])}</small></a>' for f in files)
-    return page("Mothbox logs", f'<p><a href="/">&larr; Home</a></p><h1>Logs</h1>{body}')
+        body = "".join(card(f'/logs/{quote(f["name"], safe="")}', html.escape(f["name"]),
+                            f'{photo_browser.format_size(f["size"])} &middot; last written {_when(f["mtime"])}', "logs")
+                       for f in files)
+    return page("Mothbox logs", f'<h1>Logs</h1><p class="hint">Most recently written first.</p>{body}',
+                section="logs", crumbs=[("Logs", None)])
 
 
-TESTPHOTO_STEPS = (
-    "The Mothbeams (UV) switch on <b>at once</b>.",
-    "About 3 seconds later the camera starts and takes the photo, and the flash fires.",
-    "Everything switches off again, and the photo appears here with a link to the full-size version. "
-    "It is saved with the other photos, like a scheduled one.",
-)
+def testphoto_steps(recalibrates):
+    focus = ("The camera starts and <b>re-focuses and re-measures the light</b> first (a calibration is due). "
+             "This adds up to a minute or two."
+             if recalibrates else
+             "The camera starts with its saved focus and exposure (the last calibration is recent, or "
+             "auto-calibration is off in the camera settings).")
+    steps = (focus,
+             "The Mothbeams (UV) and the flash switch on for the photo.",
+             "Everything switches off again, and the photo appears here with a link to the full size. "
+             "It is saved with the other photos, exactly like a scheduled one.")
+    return '<ol class="steps">' + "".join(f"<li>{s}</li>" for s in steps) + "</ol>"
 
 
-CALIBRATE_STEP = ("Before the photo the camera <b>re-focuses and re-measures the light</b>, every time, so you can adjust "
-                  "the box or the target and check again. This adds up to a minute or two.")
-NO_CALIBRATE_NOTE = ("Auto-calibration is turned off in the camera settings, so the camera keeps its saved focus and exposure.")
-
-
-def testphoto_steps(now=None, recalibrates=True):
-    """The numbered list of what happens. `now` = index of the step in progress (earlier ones are ticked); None = all plain."""
-    steps = list(TESTPHOTO_STEPS)
-    if recalibrates:
-        steps[1] = steps[1] + " " + CALIBRATE_STEP
-    items = []
-    for i, text in enumerate(steps):
-        mark, cls = ("", "")
-        if now is not None and i < now:
-            mark, cls = "&#10003; ", "done"
-        elif i == now:
-            mark, cls = "&#9654; ", "now"
-        items.append(f'<li class="{cls}">{mark}{text}</li>')
-    return '<ol class="steps">' + "".join(items) + "</ol>"
-
-
-def testphoto_page(st, found, available, why, recalibrates=True):
+def testphoto_page(st, found, available, why, recalibrates=True, wait_s=0):
     """
     st: TestPhoto.status(); found: [(night, photo item)] for the files it saved that are in the photo list;
     available/why: TestPhoto.availability(). No JavaScript: a running job just refreshes the page.
     """
     state = st["state"]
     button = lambda label: f'<form method="post" action="/testphoto"><button class="go">{label}</button></form>'
-    if available:
-        again = lambda label: button(label)
-    else:
-        again = lambda label: f'<p class="msg bad">{html.escape(why)}</p>'
-    head = ""
+    again = (lambda label: button(label)) if available else (lambda label: f'<p class="msg bad">{html.escape(why)}</p>')
+    head = f'<meta http-equiv="refresh" content="{min(wait_s + 1, 60)}">' if wait_s else ""
     if state == "running":
         head = '<meta http-equiv="refresh" content="3">'
-        now = 0 if st.get("phase") == "lights" else 1
-        body = (f'<p class="msg good">Working&hellip; {int(st["elapsed"])} s. The lights are on: do not look into the box. '
-                f'This page updates by itself.</p>' + testphoto_steps(now, recalibrates))
+        body = (f'<p class="msg good">Working&hellip; {int(st["elapsed"])} s. The lights may be on: do not look into the box. '
+                f'This page updates by itself.</p>' + testphoto_steps(recalibrates))
     elif state == "done" and found:
         night, p = found[0]
         n, f = quote(night, safe=""), quote(p["name"], safe="")
@@ -535,16 +607,42 @@ def testphoto_page(st, found, available, why, recalibrates=True):
         body = (f'<p class="msg bad">{html.escape(st["message"])}</p>{tail}'
                 '<p class="hint">The lights have been switched off again. <a href="/logs/TestPhoto_log.txt">The whole log of this test</a></p>' + again("Try again"))
     elif available:
-        body = ('<p class="msg bad"><b>The lights switch on the moment you press the button.</b> The Mothbeams (UV) are bright '
+        body = ('<p class="msg bad"><b>The lights switch on during the photo.</b> The Mothbeams (UV) are bright '
                 'and the flash is brighter: keep your eyes and skin away from the box, and do not look into it.</p>'
                 '<p class="hint">Takes a photo now, exactly like a scheduled one, and saves it with the others. What happens:</p>'
-                + testphoto_steps(None, recalibrates)
-                + ("" if recalibrates else f'<p class="hint">{NO_CALIBRATE_NOTE}</p>') +
-                '<p class="hint">If the box ever restarts when the lights come on, this page stops answering until it is back: '
-                'reload it after a minute.</p>' + button("Take a test photo"))
+                + testphoto_steps(recalibrates) + button("Take a test photo"))
     else:
         body = f'<p class="msg bad">{html.escape(why)}</p>'
-    return page("Test photo", f'<p><a href="/">&larr; Home</a></p><h1>Test photo</h1>{body}', head=head)
+    return page("Test photo", f'<h1>Take a test photo</h1>{body}', head=head,
+                section="test", crumbs=[("Test photo", None)])
+
+
+LIGHT_NOTES = {"FLASH": "the white photo light"}
+
+
+def lights_page(lights, available, why, seconds_left=None, message=""):
+    """
+    The Light test: one big button per light, lit when the light is on. Pressing it switches that light the
+    other way (a form POST, so no JavaScript); 'All off' switches everything off.
+    """
+    if not available:
+        body = f'<p class="msg bad">{html.escape(why)}</p>'
+    else:
+        buttons = "".join(
+            f'<form method="post" action="/lights/{quote(key, safe="")}">'
+            f'<button class="{"" if key == "FLASH" else "uv "}{"on" if on else ""}">{html.escape(label)}'
+            f'<small>{"ON &middot; tap to switch off" if on else "off &middot; tap to switch on"}</small></button></form>'
+            for key, label, on in lights)
+        timer = (f'<p class="hint">Everything switches off by itself {seconds_left} s after the last press.</p>'
+                 if seconds_left is not None else
+                 '<p class="hint">The lights switch off by themselves 2 minutes after the last press.</p>')
+        msg = f'<p class="msg good">{html.escape(message)}</p>' if message else ""
+        body = (msg + '<p class="msg bad"><b>Do not look into the lights.</b> The Mothbeams (UV) are bright and the flash '
+                'is brighter: keep your eyes and skin away from them.</p>'
+                f'<div class="lights">{buttons}</div>'
+                '<form method="post" action="/lights/off"><button class="go">All off</button></form>' + timer)
+    head = '<meta http-equiv="refresh" content="15">' if seconds_left is not None else ""
+    return page("Light test", f'<h1>Light test</h1>{body}', head=head, section="test", crumbs=[("Light test", None)])
 
 
 def log_page(item, t, more_kb):
@@ -558,26 +656,26 @@ def log_page(item, t, more_kb):
         note = f'The whole file ({photo_browser.format_size(t["total"])}).'
     text = html.escape(t["text"]) if t["text"] else "(empty)"
     return page(item["name"], f"""
-<p><a href="/logs">&larr; All logs</a></p>
 <h1 class="small">{html.escape(item["name"])}</h1>
 <p class="hint">{note} Newest lines are at the bottom.</p>
-<a class="card" href="/logs/{n}/download" download="{html.escape(item["name"])}">Download</a>
+{card(f"/logs/{n}/download", "Download", "The whole file", "logs").replace('<a ', f'<a download="{html.escape(item["name"])}" ', 1)}
 <pre class="log">{text}</pre>
 <p id="end"><a href="/logs/{n}">Refresh</a> &middot; <a href="/logs">All logs</a></p>
-<script>if(!location.hash)document.getElementById("end").scrollIntoView();</script>""")
+<script>if(!location.hash)document.getElementById("end").scrollIntoView();</script>""",
+                section="logs", crumbs=[("Logs", "/logs"), (item["name"], None)])
 
 
 def login_page(next_path="/", message="", bad=True):
     msg = f'<p class="msg {"bad" if bad else "good"}">{html.escape(message)}</p>' if message else ""
     return page("Mothbox sign in", f"""
-<h1>Mothbox</h1>{msg}
+<h1>Sign in</h1>{msg}
 <form method="post" action="/login">
  <input type="hidden" name="next" value="{html.escape(next_path)}">
  <label for="pin">PIN</label>
  <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" autofocus>
  <button class="go">Sign in</button>
 </form>
-<p class="hint">Forgot it? Put the SD card in a computer and clear <b>web_pin</b> in mothbox_settings.csv.</p>""")
+<p class="hint">Forgot it? Put the SD card in a computer and clear <b>web_pin</b> in mothbox_settings.csv.</p>""", section="pin")
 
 
 def pin_page(pin_on, message="", bad=True):
@@ -597,8 +695,7 @@ def pin_page(pin_on, message="", bad=True):
  <label for="again">New PIN again</label>
  <input id="again" name="again" type="password" inputmode="numeric" autocomplete="off">
  <button class="go">Save PIN</button>
-</form>
-<p><a href="/">&larr; Home</a></p>""")
+</form>""", section="pin", crumbs=[("PIN", None)])
 
 
 # ------------------------------------------------------------------- sign-in
@@ -669,7 +766,7 @@ def session_cookie(token):
 
 def safe_next(path):
     """Only ever send people back to one of our own pages."""
-    if path in PAGES or path in ("/", "/pin", "/status", "/testphoto"):
+    if path in PAGES or path in ("/", "/pin", "/status", "/testphoto", "/lights"):
         return path
     return path if path.startswith(("/photos", "/logs")) and "//" not in path and "\\" not in path and ".." not in path else "/"
 
@@ -686,10 +783,14 @@ def browser_of(user_agent):
     return (ua[:25] or "no-UA").replace(" ", "_")
 
 
-def make_handler(store, auth, photos=None, logs=None, testphoto=None):
+def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=None):
     logs = logs or log_browser.Logs(log_browser.LOG_DIR)
     testphoto = testphoto or take_test_photo.TestPhoto(camera_csv=store.path("camera_settings.csv"))
     photos = photos or photo_browser.Photos(PHOTO_ROOTS, os.path.join(store.state, "thumbs"))
+    # The light test waits while any photo is being taken (the web app's test photo, or TakePhoto by hand).
+    lighttest = lighttest or light_test.LightTest(
+        busy=lambda: testphoto.status()["state"] == "running" or take_test_photo._default_running())
+    _box_name_source[0] = lambda: _box_name(store)
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
 
@@ -816,7 +917,14 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None):
                 if item:
                     found.append((night, item))
             available, why = testphoto.availability()
-            self._html(200, testphoto_page(st, found, available, why, testphoto.will_recalibrate()))
+            # Waiting out photo_interval: the page reloads itself when the camera is ready again.
+            wait = testphoto.wait_s() if not available and testphoto.allowed()[0] else 0
+            self._html(200, testphoto_page(st, found, available, why, testphoto.will_recalibrate(), wait))
+
+        def _lights(self, pin_on):
+            available, why = lighttest.availability()
+            lights = lighttest.lights() if available else []
+            self._html(200, lights_page(lights, available, why, lighttest.seconds_left()))
 
         def _status_json(self, pin_on):
             self._send(200, json.dumps(self._gather(), indent=1), "application/json; charset=utf-8")
@@ -833,6 +941,10 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None):
                 pin_on = bool(auth.pin())
             except OSError as e:
                 return self._send(500, f"Cannot read the settings file: {e}")
+            if path in STATIC:                       # icons: no sign-in, may be cached
+                return self._send_file(os.path.join(STATIC_DIR, STATIC[path]), "image/png", cache=True)
+            if path == "/manifest.webmanifest":
+                return self._send(200, manifest(_box_name(store)), "application/manifest+json")
             try:
                 if path == "/login":
                     if not pin_on or self._authed():
@@ -865,6 +977,19 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None):
         # ---- POST: sign in / out, change PIN
         def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if path.startswith("/lights/"):               # a light button: no form fields, same sign-in as the rest
+                try:
+                    if not self._authed():
+                        return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
+                except OSError as e:
+                    return self._send(500, f"Cannot read the settings file: {e}")
+                key = unquote(path[len("/lights/"):])
+                try:
+                    ok, msg = lighttest.all_off() if key == "off" else lighttest.toggle(key)
+                except Exception as e:
+                    ok, msg = False, f"could not switch the light: {e}"
+                print(f"[web_config] light test: {msg}", flush=True)
+                return self._redirect("/lights")
             if path not in ("/login", "/logout", "/pin", "/testphoto"):
                 return self._send(404, "Not found")
             if path == "/testphoto":                      # the button: no form fields, but the same sign-in as everything else
@@ -954,7 +1079,8 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None):
             self._send(200, "Saved")
 
     ROUTES = {"/": Handler._home, "/index.html": Handler._home, "/pin": Handler._pin,
-              "/status": Handler._status, "/status.json": Handler._status_json, "/testphoto": Handler._testphoto}
+              "/status": Handler._status, "/status.json": Handler._status_json, "/testphoto": Handler._testphoto,
+              "/lights": Handler._lights}
     return Handler
 
 
@@ -970,26 +1096,40 @@ def _box_name(store):
         return ""
 
 
-def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None, testphoto=None):
-    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs, testphoto))
+def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None, testphoto=None, lighttest=None):
+    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs, testphoto, lighttest))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    ap.add_argument("--port", type=int, default=0, help="default: 80, else 8080 if 80 is not allowed")
+    ap.add_argument("--port", type=int, default=0, help="default: 80 (8080 when not run as root)")
     ap.add_argument("--dir", default=DEFAULT_DIR, help="folder holding the CSVs and editors")
     ap.add_argument("--state-dir", default=DEFAULT_STATE, help="folder for the lock and backups (ext4)")
     args = ap.parse_args()
 
     store = Store(args.dir, args.state_dir)
     server = None
-    for port in ([args.port] if args.port else [80, 8080]):
+    port = args.port or 80
+    try:
+        server = make_server(store, port)
+    except PermissionError:
+        # Not root (run by hand on a dev machine): ports below 1024 are not allowed.
+        if args.port:
+            print(f"[web_config] not allowed to listen on port {port}", flush=True)
+            sys.exit(1)
+        port = 8080
         try:
             server = make_server(store, port)
-            break
         except OSError as e:
             print(f"[web_config] cannot listen on port {port}: {e}", flush=True)
-    if server is None:
+            sys.exit(1)
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            # Already running (Scheduler.py was run again by hand). That copy owns the port
+            # file the display reads, so leave everything as it is.
+            print(f"[web_config] port {port} is already in use -- the web app is probably already running", flush=True)
+            sys.exit(0)
+        print(f"[web_config] cannot listen on port {port}: {e}", flush=True)
         sys.exit(1)
     print(f"[web_config] serving {args.dir} on port {server.server_address[1]}", flush=True)
     # Tell the display which port to show. /run is a RAM disk emptied at boot, so a

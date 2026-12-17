@@ -174,6 +174,33 @@ check("fallback when pinctrl is missing: RPi.GPIO with initial= (no relay glitch
 hw, gpio, runs = diy_hw({}); hw.rail_12v(True); hw.rail_3v3(True)
 check("diy: rail helpers are no-ops", gpio.outs()==[])
 
+# ------------------------------------------- one light at a time (web light test) --
+hw, gpio, runs = pro_hw({})
+check("pro test lights: A1 A2 A3 EXT FLASH", [k for k, _ in hw.test_lights()] == ["A1", "A2", "A3", "EXT", "FLASH"])
+hw.light_set("A2", True)
+check("pro A2 on: 12V rail first, then only CH2", gpio.outs() == [(23,1),(6,1)])
+hw, gpio, runs = pro_hw({}); hw.light_set("EXT", True)
+check("pro EXT on drives both EXT pins (22 and the early-PCB 7)", gpio.outs() == [(23,1),(22,1),(7,1)])
+hw, gpio, runs = pro_hw({5:"op dl pn | lo", 6:"op dl pn | lo", 9:"op dl pn | lo", 22:"op dl pn | lo", 19:"op dl pn | lo"})
+hw.light_set("A1", False)
+check("pro last light off: its pin low, then the rail down", gpio.outs() == [(5,0),(23,0)])
+hw, gpio, runs = pro_hw({5:"op dl pn | lo", 6:"op dh pn | hi", 9:"op dl pn | lo", 22:"op dl pn | lo", 19:"op dl pn | lo"})
+hw.light_set("A1", False)
+check("pro another light still on: the rail stays up", gpio.outs() == [(5,0)])
+hw, gpio, runs = pro_hw({19:"op dh pn | hi", 6:"op dl pn | lo"})
+check("pro light_is_on reads the pin (flash on, A2 off)", hw.light_is_on("FLASH") and not hw.light_is_on("A2"))
+hw, gpio, runs = diy_hw({})
+check("diy test lights: A B FLASH", [k for k, _ in hw.test_lights()] == ["A", "B", "FLASH"])
+hw.light_set("B", True); hw.light_set("B", False)
+check("diy relay B: LOW = on, HIGH = off, no rail pins", gpio.outs() == [(21,0),(21,1)])
+hw, gpio, runs = diy_hw({26:"op dl pn | lo"})
+check("diy light_is_on: a LOW relay is on", hw.light_is_on("A") and not hw.light_is_on("B"))
+try:
+    hw.light_set("A1", True); bad = False
+except ValueError:
+    bad = True
+check("a Pro light name on a DIY is refused, not guessed", bad)
+
 # ---------------------------------------------------------------- power --
 hw, gpio, runs, tmp = install_fakes(FakeBus({0x40}, {(0x40,0x02): swap(3025<<3), (0x40,0x04): swap(1040)}), pinctrl={27:"op dh pn | hi"})
 hw.HARDWARE_FILE.write_text("hardware=pro\nvoltage_sensor=ina219\n")

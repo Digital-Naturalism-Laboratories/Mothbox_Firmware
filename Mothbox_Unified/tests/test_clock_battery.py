@@ -105,8 +105,23 @@ class Check(unittest.TestCase):
         self.assertIn(cb.ALERT_NO_CELL, r["alerts"])
 
     def test_low_cell(self):
-        r = FakeRTC(2.5).check("rechargeable")
+        r = FakeRTC(2.4).check("rechargeable")
         self.assertIn(cb.ALERT_LOW, r["alerts"])
+
+    def test_new_rechargeable_still_charging_is_not_low(self):
+        # a new box measured Dec 2026: 2.644 V on first boot, held the clock unplugged
+        rtc = FakeRTC(2.644)
+        r = rtc.check("rechargeable")
+        self.assertEqual(r["alerts"], [])
+        self.assertEqual(rtc.charging_uv, cb.CHARGE_UV)
+
+    def test_regular_cell_keeps_the_higher_threshold(self):
+        self.assertIn(cb.ALERT_LOW, FakeRTC(2.65, charging_uv=0).check("regular")["alerts"])
+        self.assertEqual(FakeRTC(2.75, charging_uv=0).check("regular")["alerts"], [])
+
+    def test_unknown_cell_uses_the_regular_threshold(self):
+        self.assertIn(cb.ALERT_LOW, FakeRTC(2.65).check(None)["alerts"])
+        self.assertIn(cb.ALERT_LOW, FakeRTC(2.65).check("recharable")["alerts"])
 
     def test_fresh_regular_cell_set_as_rechargeable(self):
         rtc = FakeRTC(3.25)
@@ -158,7 +173,7 @@ class ClockLost(unittest.TestCase):
 class StatusFiles(unittest.TestCase):
     def test_round_trip_and_clear(self):
         with tempfile.TemporaryDirectory() as d:
-            r = FakeRTC(2.5).check("rechargeable")
+            r = FakeRTC(2.4).check("rechargeable")
             cb.write_status(d, r, True, 1000)
             self.assertEqual(cb.display_alerts(d), [cb.ALERT_CLOCK_LOST, cb.ALERT_LOW])
             self.assertTrue(cb.was_clock_lost(d))

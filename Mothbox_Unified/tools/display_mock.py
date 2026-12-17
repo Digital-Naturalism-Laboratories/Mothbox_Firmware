@@ -38,7 +38,7 @@ def _t(y, mo, d, h, mi):
 
 
 BASE = dict(
-    name="nastyMara", mode="ACTIVE", hw="pro", version="6.1.4",
+    name="nastyMara", mode="ACTIVE", hw="pro", version="6.2.0",
     battery_pct=36, next_wake=_t(2026, 10, 21, 8, 58), updated=_t(2026, 10, 20, 11, 0),
     phase="active", session_end=_t(2026, 10, 20, 12, 0), next_start=0,
     utc_offset="-5.0", sd_free_gb=105, sd_total_gb=114, sd_photos=238, usb=[],
@@ -77,13 +77,27 @@ STATUS_SCENARIOS = [
     ("08b_clock_lost", dict(alerts=["CLOCK LOST - SET TIME", "NO CLOCK BATTERY"])),
     ("08c_clock_battery_low", dict(alerts=["CLOCK BATTERY LOW"])),
     ("08d_regular_cell", dict(alerts=["REGULAR CELL? NOT CHARGING"])),
-    ("09_net_wifi_client", dict(net="FieldNet 192.168.1.5")),
-    ("09b_net_hotspot", dict(net="Mothbox-lookXarda 10.42.0.1")),
-    ("09c_net_worst_case", dict(net="A Very Long Network Name Indeed 192.168.100.200:8080",
+    ("09_net_wifi_client", dict(mode="PARTY", net="FieldNet http://192.168.1.5")),
+    ("09b_net_hotspot", dict(mode="HI_POW", net="mothbox-lookXarda http://192.168.50.5")),
+    ("09c_net_worst_case", dict(mode="HI_POW", net="A Very Long Network Name Indeed http://192.168.100.200:8080",
                                 hw="pro", version="6.12.14")),
 ]
+# Debug mode's network screen (render_network). `net` is what net_info.network_screen() returns.
+_HOT = dict(state="ready", kind="hotspot", network="mothbox-nastyMara", url="http://192.168.50.5",
+            qr_url="HTTP://192.168.50.5/", qr_wifi="WIFI:T:nopass;S:mothbox-nastyMara;;")
+_LONG = "mothbox-" + "Abcdefghijklmnopqrstuvwx"
+NETWORK_SCENARIOS = [
+    ("11_debug_hotspot", {}, _HOT),
+    ("11b_debug_hotspot_alert", dict(alerts=["CLOCK BATTERY LOW"]), _HOT),
+    ("11c_debug_hotspot_longest_name", {}, dict(_HOT, network=_LONG, qr_wifi=f"WIFI:T:nopass;S:{_LONG};;")),
+    ("11d_debug_saved_wifi", {}, dict(state="ready", kind="wifi", network="Radio snack", url="http://192.168.1.37",
+                                      qr_url="HTTP://192.168.1.37/")),
+    ("11e_debug_cable_other_port", {}, dict(state="ready", kind="wired", network="LAN cable",
+                                            url="http://192.168.100.200:8080", qr_url="HTTP://192.168.100.200:8080/")),
+    ("11f_debug_waiting", {}, dict(state="waiting", hotspot="mothbox-nastyMara")),
+]
 OTHER_SCREENS = [
-    ("09_boot_logo", lambda r: r.render_logo("pro", "6.1.4")),
+    ("09_boot_logo", lambda r: r.render_logo("pro", "6.2.0")),
     ("10_first_boot_wait", lambda r: r.render_wait()),
 ]
 
@@ -92,6 +106,8 @@ def screens(r):
     """(file name, zero-arg function returning the image) for every screen."""
     for name, over in STATUS_SCENARIOS:
         yield name, (lambda o=over: r.render_status({**BASE, **o}))
+    for name, over, net in NETWORK_SCENARIOS:
+        yield name, (lambda o=over, n=net: r.render_network({**BASE, "mode": "DEBUG", **o}, n))
     for name, make in OTHER_SCREENS:
         yield name, (lambda m=make: m(r))
 
