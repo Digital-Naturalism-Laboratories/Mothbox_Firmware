@@ -253,7 +253,7 @@
     <!-- Only when the Mothbox itself serves this page (its web app): the way back to its home page. -->
     <nav class="crumbs" id="crumbs" hidden><a href="/">Home</a><span>&rsaquo;</span>Settings<span>&rsaquo;</span><b>Camera settings</b></nav>
     <h1><img class="moth" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAErElEQVR4Xu2ZT0hUQRzH3wZqRYnIKrtbBrFGvZQOIW50CIo6hIQeoig72LEOXTrVoUuHLh0y6A9E1KWgTgZWgnUIKtjyZKYedAnW1txdUNlI14KXTxuZHec385v3Zve92O3Wvnm/+X0/853fb+YZMMr8X6DM9RsVABUHlDmByhbw0gB9wVHLnr8ru9ezhfBsYlt42QCwhfJWWQSgVHC0OQASSVbaCQBoa+iEowRAJhLaz1DCqr9jts1gKGkd+9GE1oUeSE9+5JHZUHsikGULqKogXeNJHk6coQSAhmAsHyK7sua690X7nbW0CAC0ZToHzOpAW+A3Fr6syykDsAO+CiasJWNxJbaKKHY8D4C6K8aWW+lKN3XUTrkriA2mkixWLHZcoRvl4knc5s6I0fqwbk33OgDvWlLW7MzcmnNkhxSsjbP9efN9z+QoHQ8Sy3MV1mnQ1iC/s3GEW4AkKHMEtviw9QELwMl+x+aOqgGYYBgIojZKV3KR62TzYHKlgaIAsG1Gtd/LKjH2OebkKHMrO5cSACwIrCAd41RXHARAB4ISkxVEHYJ0xFDRsuYAzEt0cn6D4TR/xwD8AENVNC9nLQCgHqvDzrwYboSzuWoFwAPBJnvgVvRq6FzNDZ6wqQeLN4euJC5D7tIhHATAHi11rB50euO1KiKuakOV0ZHeVdCddApn50ZNhDmYiIDJjrGyO4VKbHosBI7OB30Z4gXbfXr7uHmn1uSdD3hJs/cA+/9Dx7PW1Od0wU1OtuJ0nNehhJX/s3ozhbZO4nru2XBv8hTPeei7gGxL8C45Mgjsc5Hw2P1oa/hkzVcsbGyX4gL40JKxMjMZmWbwOWv5j/syVjq1Go88Y8WyvzdGGoyDww2oLYpJNBxtNGLx4Dq9oANkNsRMyusKomIrKpoq87FjDw2YdfVtgXleDOldQCeILdVbjaOppoCoOOmcj7fnWQhCB0B2dbMadsxSAaDzhzoZagvoAEEnED+ctqa/FH5Upp9PP//VHr/4Le4UNIk1cS3XN3I32SlyAgoAxkqpp/k9ny5NjpGk229HzcjZmnGRCNnHDfKum9hQHSK/owFg2wp21aAugH1fpYVqcQDU06EPErzVpT+J8eoAqQ+YD6f0ymIKp6saAK2KHXT4zNxsYjBVx1LG2psXmwdK93Hc1RZg95XssxQtCHMOeLvtu5XLz3P/0MHO9SI4Zln//jAi2j5FcQC96iIbsu1I1gYxXQczBlO3HBVBlrQoGfYZdn9DMXfEQgv7X9ZvFjkJqldKJ0FMYYFAiCq0ykEIsi3W9iVzgErrUgGgElc2tmg1QDaxyCXTTxYv2M/D3RvvkXFOnIfJwXcAZNdhjCiVMf8FgJGeuYWJ/tRGFWHYsb4BQFon7YAqo9royDaDt0SsSE/OAU6Si/XuPB/u3vSYPi2+iSStn0s5J+FQ7/jKAfQBqtjFj8T3HQDUsmkcpAygVCujUSM3lOgSZb8g/SZIRy1Wj9YNQSaank8JgJ9hqIjWAsAPMJyK1g6glDB0iC4qgGLA0C26ZADcwCimaE8AYGCUSrTnAHS3PTfxHLdBN5P66d0KAD+thhe5VBzgBXU/zfkXmP+EbjLVQy0AAAAASUVORK5CYII=" alt="" width="28" height="28"> Mothbox Camera Settings Editor</h1>
-    <p class="sub">Edits the <code>camera_settings.csv</code> sitting next to this page &mdash; focus, exposure, calibration and image options. The schedule and battery live in the other editor, <code>mothbox_settings_editor.html</code>.</p>
+    <p class="sub" id="filehint">Edits the <code>camera_settings.csv</code> sitting next to this page &mdash; focus, exposure, calibration and image options. The schedule and battery live in the other editor, <code>mothbox_settings_editor.html</code>.</p>
     <div class="toolbar">
       <button id="btn-save" class="primary" disabled>Save</button>
       <button id="btn-defaults">Stock settings</button>
@@ -490,7 +490,7 @@
       <pre id="preview"></pre>
     </section>
 
-    <section>
+    <section id="cardtips">
       <h2>Two things that can make Mothboxes not work</h2>
       <ul class="tips">
         <li><strong>Don&rsquo;t open the CSV on the card with Excel, Numbers, Vim, Sublime or Notepad++.</strong> They can leave swap files and backups on the tiny boot partition and rewrite the file with different encodings and line endings. Use this page instead.</li>
@@ -503,6 +503,9 @@
 
 <script>
 "use strict";
+/* Served by the Mothbox web app (http), not opened from the SD card. (After "use strict": anything
+   before it would quietly switch strict mode off for the whole script.) */
+const IS_WEB_APP = location.protocol.startsWith("http");
 
 const FILE_NAME = "camera_settings.csv";
 
@@ -796,7 +799,9 @@ function loadText(text, filename) {
   $("loaderrors").innerHTML = problems.length
     ? '<div class="msg warn"><strong>Notes about the file you opened:</strong><ul style="margin:.4rem 0 0;padding-left:1.1rem">' + problems.map((p) => "<li>" + p + "</li>").join("") + "</ul></div>"
     : "";
-  setStatus("Loaded " + loadedName + " (" + rows.length + " settings).", true);
+  /* From the web app there is no file to talk about: the form appearing says it loaded. */
+  if (IS_WEB_APP) setStatus("", true);
+  else setStatus("Loaded " + loadedName + " (" + rows.length + " settings).", true);
   showForm();
 }
 
@@ -961,7 +966,7 @@ function doRefresh(skipEl) {
   btn.className = errors.length ? "" : "primary";
   btn.textContent = errors.length
     ? "Fix " + errors.length + " problem" + (errors.length > 1 ? "s" : "") + " to save"
-    : (fileHandle ? "Save into " + loadedName : "Save " + FILE_NAME);
+    : (fileHandle ? "Save into " + loadedName : (IS_WEB_APP ? "Save settings" : "Save " + FILE_NAME));
 }
 
 /* ---------------- wiring (same flow as the settings editor) ---------------- */
@@ -985,7 +990,10 @@ async function startup() {
 }
 
 /* Served by the Mothbox itself (its web app): show the way back to its home page. */
-if (location.protocol.startsWith("http") && $("crumbs")) $("crumbs").hidden = false;
+if (IS_WEB_APP && $("crumbs")) $("crumbs").hidden = false;
+/* From the web app the "file next to this page" line and the SD-card tips don't apply: hide them.
+   Opened from the card, nothing changes. */
+if (IS_WEB_APP) { $("filehint").hidden = true; $("cardtips").hidden = true; }
 
 $("btn-defaults").addEventListener("click", () => {
   if ($("form").hidden || confirm("Throw away the settings on screen and start from the stock ones?")) loadDefaults();

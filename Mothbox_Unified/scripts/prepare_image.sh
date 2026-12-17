@@ -192,6 +192,17 @@ else
   ok "config.txt does not charge the coin cell by itself"
 fi
 
+hdr "Network time"
+# Testing the web app's Clock page means switching network time off (timedatectl set-ntp false), and that
+# setting survives a reboot. Scheduler.py turns it back on at boot (autoSystemTime=True), but the image
+# should not depend on that.
+if [ "$(timedatectl show -p NTP --value 2>/dev/null)" = "yes" ]; then
+  ok "network time is on"
+else
+  timedatectl set-ntp true 2>/dev/null && ok "network time was off (a clock test?) -- switched back on" \
+    || warn "network time is off and could not be switched on: sudo timedatectl set-ntp true"
+fi
+
 hdr "config.txt and the rest (9)"
 bash "$MB/scripts/setup_new_image.sh"
 
