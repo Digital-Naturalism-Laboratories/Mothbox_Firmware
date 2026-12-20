@@ -204,6 +204,27 @@ check("after the timeout it is failed and says why", (st["state"], "No photo aft
 check("the process was stopped with SIGTERM", (proc.poll() is not None, "got SIGTERM" in open(log).read()), (True, True))
 check("after a timeout the lights are off", len(lights), 1)
 
+# --- the other types run test_camera.py, never TakePhoto
+cmds = []
+class P:
+    def __init__(self, cmd, **kw): cmds.append(cmd); self.pid = 1
+    def wait(self, timeout=None):
+        open(log, "a").write("[test_camera] RESULT calibration kind=flash lens=6.25 focus=about_16_cm exposure_us=500 gain=2.5 af=Focused\n")
+        return 0
+put("photo_interval.txt", "photo_interval=5\n"); put("last_photo_time.txt", str(NOW[0] - 30))
+t = ttp.TestPhoto(script=OK, **runner(popen=P, test_camera="/x/test_camera.py"))
+check("photo_interval only holds back the default type", (t.availability()[0], t.availability("calibrate")[0]), (False, True))
+ok, msg = t.start("calibrate")
+end = time.time() + 5
+while t.status()["state"] == "running" and time.time() < end: time.sleep(0.02)
+st = t.status()
+check("calibrate runs test_camera.py --kind calibrate", cmds[-1][1:], ["/x/test_camera.py", "--kind", "calibrate"])
+check("a calibration is done without a photo, with what it found", (st["state"], st["paths"], st["results"]["calibration"]["focus"]),
+      ("done", [], "about 16 cm"))
+check("an unknown type is refused", t.start("selfie"), (False, "Unknown kind of test photo."))
+check("every type has a label and a description", all(len(v) == 2 and v[0] and v[1] for v in ttp.KINDS.values()), True)
+check("the photo roots include the test photos", any(r.endswith("photos_test") for r in ttp.PHOTO_ROOTS), True)
+
 src = open(os.path.join(ROOT, "take_test_photo.py")).read()
 code = src.split('"""', 2)[2]
 check("the module never opens a state file for writing (no 'w' opens except its own log)",

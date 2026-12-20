@@ -577,6 +577,21 @@
     </section>
 
     <section>
+      <h2>Web app</h2>
+      <p class="sechint">The pages you open from a phone or laptop on the Mothbox's network: settings, status, photos, logs and tests. Read at the next start-up.</p>
+      <div class="field">
+        <label class="lbl" for="f-WEB_CONFIG">Web app on</label>
+        <select id="f-WEB_CONFIG" data-key="WEB_CONFIG">
+          <option value="DEBUG">In Debug mode only (recommended)</option>
+          <option value="DEBUG_HIPOWER">In Debug and HI POWER</option>
+          <option value="OFF">Never</option>
+        </select>
+        <p class="hint">The web app has no password of its own (only an optional PIN) and is not encrypted. That is fine in Debug, with you standing next to the box. In HI POWER the box can sit on a network for hours, so only turn it on there if you trust everyone on that network. Party mode never runs it.</p>
+        <div class="fielderr" id="e-WEB_CONFIG"></div>
+      </div>
+    </section>
+
+    <section>
       <h2>Cloud upload</h2>
       <p class="sechint">Uploads new photos to a server, as a second backup next to the USB drive. A photo stays in <code>photos/</code> until every backup that is on has it (the USB drive when one is plugged in, and the server). Only then does it move to <code>photos_backedup/</code>, which keeps it until the SD card runs low.</p>
 
@@ -900,6 +915,7 @@ const DEFAULTS = [
   ["cloud_when", "between_windows", " cloud upload: between_windows (default: while the box waits - dark - between capture windows) or anytime"],
   ["cloud_interval", "60", " cloud upload: minutes between upload attempts (10-1440). One also starts when each capture window ends"],
   ["cloud_bwlimit", "", " cloud upload: optional speed limit - e.g. 2M (megabytes per second). Blank for none"],
+  ["WEB_CONFIG", "DEBUG", " web app (settings from a phone): OFF - DEBUG (default: only in Debug mode) - or DEBUG_HIPOWER (Debug and HI POWER). In HI POWER the box sits on a network for hours: only use DEBUG_HIPOWER on a network you trust"],
   ["photo_interval", "2", " time in minutes between each photo. Default is 2 minutes"],
   ["backup_interval", "5", " time in minutes between backups of new photos to the USB drive. Default is 5 (valid 1-999). A final backup always runs at the end of every capture window regardless"],
   ["hardware", "auto", " auto detects a Mothbox Pro PCB or a DIY relay build at boot. Set to pro or diy to force it if detection ever guesses wrong"],
@@ -914,7 +930,7 @@ const HANDLED = new Set(["autoname", "name", "timezone", "autoSystemTime", "manu
   "runtime", "weekday", "hour", "minute", "bat_voltage", "bat_Wh",
   "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "photo_interval",
   "backup_interval", "hardware", "gps", "rtc_battery", "second", "device_type",
-  "hi_power_always", "cloud_upload", "cloud_when", "cloud_interval", "cloud_bwlimit",
+  "hi_power_always", "cloud_upload", "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG",
   "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
   "web_pin",      /* the web app's PIN: managed on the Mothbox's own PIN page; kept in the file, never shown or edited here */
   "cloud_token"   /* an early placeholder, never used: kept in old files, not shown */
@@ -1158,7 +1174,7 @@ function buildStaticControls() {
   ["name", "timezone", "manualTime", "runtime", "photo_interval", "backup_interval", "hardware",
    "rtc_battery", "bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts",
    "wifissid", "wifipass", "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
-   "cloud_when", "cloud_interval", "cloud_bwlimit"].forEach((key) => {
+   "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG"].forEach((key) => {
     const el = $("f-" + key);
     if (!el) return;
     el.addEventListener("input", () => { setVal(key, el.value); refresh(el); });
@@ -1205,7 +1221,7 @@ function buildOtherFields() {
   let n = 0;
   rows.forEach((r, idx) => {
     const key = (r.cells[colSetting] || "").trim();
-    if (!key || HANDLED.has(key)) return;
+    if (!key || HANDLED.has(key) || HANDLED.has(key.toUpperCase())) return;   /* WEB_CONFIG may be typed web_config */
     n++;
     const wrap = document.createElement("div");
     wrap.className = "field";
@@ -1274,6 +1290,16 @@ function doRefresh(skipEl) {
   setInput("f-backup_interval", getVal("backup_interval"), skipEl);
   setInput("f-hardware", (getVal("hardware") || "auto").toLowerCase(), skipEl);
   setInput("f-rtc_battery", (getVal("rtc_battery") || "").trim().toLowerCase(), skipEl);
+  /* WEB_CONFIG: what the firmware understands (net_info.web_config_value); anything else means DEBUG. */
+  {
+    const w = (getVal("WEB_CONFIG") || "DEBUG").trim().toUpperCase().replace(/[- ]/g, "_");
+    const aliases = { DEBUG_HI_POWER: "DEBUG_HIPOWER", DEBUG_HI_POW: "DEBUG_HIPOWER", DEBUG_AND_HIPOWER: "DEBUG_HIPOWER", NONE: "OFF", FALSE: "OFF", "0": "OFF" };
+    const v = aliases[w] || w;
+    setInput("f-WEB_CONFIG", ["OFF", "DEBUG", "DEBUG_HIPOWER"].includes(v) ? v : "DEBUG", skipEl);
+    /* A warning, not an error (no collector): saving stays possible. */
+    fieldErr("e-WEB_CONFIG", IS_WEB_APP && $("f-WEB_CONFIG").value === "OFF"
+      ? "Off also turns off these pages: after the next restart, settings can only be changed on the SD card." : "");
+  }
   ["bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret", "cloud_interval", "cloud_bwlimit"]
     .forEach((k) => setInput("f-" + k, getVal(k), skipEl));
   setCloudSelect("f-cloud_service", cloudService(getVal("cloud_service")), skipEl);

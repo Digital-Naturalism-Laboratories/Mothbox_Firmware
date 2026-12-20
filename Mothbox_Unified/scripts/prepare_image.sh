@@ -25,7 +25,7 @@ fi
 
 count() { [ -d "$1" ] && find "$1" -type f | wc -l || echo 0; }
 echo "This prepares THIS box's card to become the image for every other box. It will:"
-echo "  - delete all photos:    $(count $MB/photos) in photos/, $(count $MB/photos_backedup) in photos_backedup/"
+echo "  - delete all photos:    $(count $MB/photos) in photos/, $(count $MB/photos_backedup) in photos_backedup/, $(count $MB/photos_test) test photos"
 echo "  - delete all logs:      $(count $MB/logs) files in logs/"
 echo "  - wipe per-box state:   $STATE/*.txt + clock_battery_log.csv (name, GPS, calibration, schedule, coin cell)"
 echo "  - keep the ssh host keys, so every box from this image has the same one"
@@ -35,7 +35,7 @@ read -r -p "Type yes to continue: " answer
 [ "$answer" = "yes" ] || { echo "Stopped -- nothing was changed."; exit 1; }
 
 hdr "Photos and logs (step 5)"
-for d in photos photos_backedup logs; do
+for d in photos photos_backedup photos_test logs; do
   if [ -d "$MB/$d" ]; then
     rm -rf "${MB:?}/$d"
   fi
@@ -180,6 +180,13 @@ if [ -n "$WPIN" ]; then
 else
   ok "no web app PIN in the settings (the default: off)"
 fi
+WCFG=$(grep -iE "^web_config," "$FAT/mothbox_settings.csv" | tail -1 | cut -d, -f2 | tr -d ' \r' | tr '[:lower:]' '[:upper:]')
+case "${WCFG:-DEBUG}" in
+  DEBUG) ok "WEB_CONFIG = ${WCFG:-DEBUG (not in the file: the default)}: the web app runs in Debug mode only" ;;
+  OFF) warn "WEB_CONFIG = OFF ships to every box: no web app at all (fine if intended)" ;;
+  DEBUG_HIPOWER) warn "WEB_CONFIG = DEBUG_HIPOWER ships to every box: the web app also runs in HI POWER, on whatever network a box joins" ;;
+  *) warn "WEB_CONFIG = $WCFG is not OFF, DEBUG or DEBUG_HIPOWER -- boxes will treat it as DEBUG" ;;
+esac
 
 hdr "Clock coin cell"
 CELL=$(grep -E "^rtc_battery," "$FAT/mothbox_settings.csv" | cut -d, -f2 | tr -d ' \r')

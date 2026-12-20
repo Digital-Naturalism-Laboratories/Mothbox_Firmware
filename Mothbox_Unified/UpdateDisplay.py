@@ -109,6 +109,29 @@ def panel_lock():
             time.sleep(1)
 
 
+# --------------------------------------------------------------------
+# A notice instead of the status (the web app's Restart / Shut down):
+#   python3 UpdateDisplay.py --message "SHUT DOWN" "Safe to unplug." ...
+# Drawn and left up; nothing is gathered.
+# --------------------------------------------------------------------
+if "--message" in sys.argv[1:]:
+    _args = sys.argv[sys.argv.index("--message") + 1:]
+    try:
+        image = display_render.render_message(_args[0] if _args else "", _args[1:])
+        lock = panel_lock()
+        if lock is None:
+            print("[UpdateDisplay] the panel stayed busy -- notice not shown")
+            sys.exit(0)
+        epd = epd2in13_V4.EPD()
+        epd.init()
+        epd.display(epd.getbuffer(image))
+        epd.sleep()
+        print(f"[UpdateDisplay] notice shown: {_args}")
+    except Exception as e:
+        print(f"[UpdateDisplay] could not show the notice: {e}")
+        traceback.print_exc()
+    sys.exit(0)
+
 mode = box_info.read_control(box_info.STATE_DIR, "mode.txt", "mode", "ERRORMODE")
 print("Current Mothbox MODE: ", mode)
 

@@ -1,7 +1,12 @@
 #!/usr/bin/python3
 """
-take_test_photo.py -- the web app's "Test photo": runs TakePhoto.py as its own process, in Debug mode
-only, and reports how it went.
+take_test_photo.py -- the web app's "Test photo": runs TakePhoto.py (or, for the other types, test_camera.py)
+as its own process, in Debug mode only, and reports how it went.
+
+Types (KINDS): "normal" -- the default -- is TakePhoto.py exactly as cron runs it, and everything below about
+TakePhoto is about that one. The others (a forced pseudo-global or regular photo, the calibration on its own,
+photos without the flash) are test_camera.py, a separate script with TakePhoto's steps that saves into
+photos_test/ and keeps its own calibration: TakePhoto.py and the files it keeps are never touched by any type.
 
 It stays OUT of the photo pipeline. TakePhoto.py is run exactly as cron runs it, with no flags, and this
 module never writes to the files TakePhoto and the Scheduler keep (last_photo_time.txt,
@@ -45,7 +50,23 @@ MOTHBOX = "/home/pi/Desktop/Mothbox"
 TAKEPHOTO = MOTHBOX + "/TakePhoto.py"            # by full path: the Scheduler's pgrep looks for "Mothbox/TakePhoto.py"
 LIGHTS_OFF = (MOTHBOX + "/Attract_Off.py", MOTHBOX + "/Flash_Off.py")
 LOG_PATH = MOTHBOX + "/logs/TestPhoto_log.txt"   # shows up in the Logs pages too
-PHOTO_ROOTS = (MOTHBOX + "/photos", MOTHBOX + "/photos_backedup")
+PHOTO_ROOTS = (MOTHBOX + "/photos", MOTHBOX + "/photos_backedup", MOTHBOX + "/photos_test")
+TEST_CAMERA = os.path.join(HERE, "test_camera.py")       # the other types (6.2.1): TakePhoto.py stays untouched
+# The types of test photo: key -> (label, what happens). "normal" is TakePhoto.py itself; the rest test_camera.py.
+KINDS = {
+    "normal":    ("As a scheduled photo (default)", "Exactly what the box does in a session: TakePhoto.py, with its own "
+                  "calibration rule and the pseudo-global shutter if it is on. Saved with the other photos."),
+    "pgs":       ("Pseudo-global shutter photo", "Forces the pseudo-global shutter (Pro only), even if it is off in the "
+                  "camera settings or there is too much light for it; the page says how much ambient light there was."),
+    "flash":     ("Regular photo", "Mothbeams and flash on, the calibrated exposure. Never the pseudo-global shutter."),
+    "calibrate": ("Run the camera calibration", "Only the calibration: autofocus and exposure with the Mothbeams and "
+                  "flash on, and what it found. No photo. Used by the next test photos, not by the box's own photos."),
+    "noflash":   ("Calibrated photo without the flash", "Like a regular photo with the flash left off (Mothbeams on). "
+                  "Calibrates first if the calibration is old, as the box would."),
+    "auto":      ("Photo without the flash: auto exposure and focus", "The camera chooses its own exposure, white balance "
+                  "and focus (Mothbeams on, no flash): a properly exposed view of the scene, for aiming the box."),
+}
+RESULT = re.compile(r"^\[test_camera\] RESULT (\w+) (.*)$", re.M)
 TIMEOUT_S = 300            # TakePhoto's own watchdog gives up at 150 s, and a calibration restarts it once
 TAIL_LINES = 12
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp")
@@ -168,6 +189,14 @@ def _default_running():
         return False
 
 
+def parse_results(text):
+    """test_camera.py's RESULT lines -> {what: {key: value}} (underscores in values back to spaces)."""
+    out = {}
+    for what, rest in RESULT.findall(text or ""):
+        out[what] = {k: v.replace("_", " ") for k, _, v in (kv.partition("=") for kv in rest.split()) if k}
+    return out
+
+
 def _list_photos(roots):
     """The set of image file paths in <root>/<night>/ (names only: no stat per file, so it is quick even with many photos)."""
     found = set()
@@ -189,8 +218,10 @@ class TestPhoto:
 
     def __init__(self, script=TAKEPHOTO, log_path=LOG_PATH, allowed=None, popen=subprocess.Popen, clock=time.time,
                  timeout_s=TIMEOUT_S, lights_off=None, photo_roots=PHOTO_ROOTS, running=None, camera_csv=None,
-                 state_dir=None):
+                 state_dir=None, test_camera=TEST_CAMERA, pgs_ok=None):
         self.script, self.log_path = script, log_path
+        self.test_camera = test_camera
+        self._pgs_ok = pgs_ok
         self.allowed = allowed or _default_allowed
         self.popen, self.clock, self.timeout_s = popen, clock, timeout_s
         self.lights_off = lights_off or _default_lights_off
@@ -202,15 +233,25 @@ class TestPhoto:
         self._lock = threading.Lock()
 
     # ---- can it run?
+    def pgs_possible(self):
+        """A pseudo-global photo needs the Pro's MOSFET flash (a DIY's relay is far too slow)."""
+        if self._pgs_ok is not None:
+            return bool(self._pgs_ok())
+        try:
+            import mothbox_hw
+            return mothbox_hw.pseudo_global_flash_pin() is not None
+        except Exception:
+            return False
+
     def wait_s(self):
         """Seconds before TakePhoto would take a photo (photo_interval), 0 if now."""
         return photo_wait_s(self.state_dir, self.clock())
 
-    def availability(self):
+    def availability(self, kind="normal"):
         ok, msg = self.allowed()
         if not ok:
             return False, msg or ""
-        wait = self.wait_s()
+        wait = self.wait_s() if kind == "normal" else 0      # only TakePhoto keeps to photo_interval
         if wait:
             return False, (f"The camera takes at most one photo every few minutes (photo_interval), and the last one "
                            f"was taken recently. Try again in {wait} s.")
@@ -228,16 +269,18 @@ class TestPhoto:
         return self.clock() - last > period
 
     # ---- start
-    def start(self):
+    def start(self, kind="normal"):
+        if kind not in KINDS:
+            return False, "Unknown kind of test photo."
         with self._lock:
             if self._job and self._job["state"] == "running":
                 return False, "A test photo is already being taken."
-            ok, msg = self.availability()
+            ok, msg = self.availability(kind)
             if not ok:
                 return False, msg
             if self.running():
                 return False, "The camera is busy with another photo. Wait a minute and try again."
-            job = dict(state="running", started=self.clock(), message="", output=[], paths=[])
+            job = dict(state="running", started=self.clock(), message="", output=[], paths=[], kind=kind, results={})
             job["before"] = _list_photos(self.photo_roots)       # what was there already (the fallback for finding the new photo)
             self._job = job
             threading.Thread(target=self._run, args=(job,), daemon=True).start()
@@ -258,9 +301,12 @@ class TestPhoto:
         try:
             try:
                 os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
+                kind = job.get("kind", "normal")
+                cmd = ([sys.executable, self.script] if kind == "normal" else
+                       [sys.executable, self.test_camera, "--kind", kind])
                 with open(self.log_path, "w") as log:
-                    proc = self.popen([sys.executable, self.script], stdout=log, stderr=subprocess.STDOUT,
-                                      cwd=os.path.dirname(self.script) or None, start_new_session=True,
+                    proc = self.popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                      cwd=os.path.dirname(cmd[1]) or None, start_new_session=True,
                                       env=dict(os.environ, PYTHONUNBUFFERED="1"))
                 job["proc"] = proc
             except Exception as e:
@@ -288,11 +334,17 @@ class TestPhoto:
         text = self._read_log()
         paths = SAVED.findall(text) or sorted(_list_photos(self.photo_roots) - job.get("before", set()))
         job["finished"] = self.clock()
+        job["results"] = parse_results(text)
         if timed_out:
             job.update(state="failed", output=self._tail(text),
                        message=f"No photo after {int(self.timeout_s)} seconds, so the camera script was stopped.")
         elif paths:
             job.update(state="done", paths=paths)
+        elif job.get("kind") == "calibrate" and "calibration" in job["results"]:
+            job.update(state="done", paths=[])               # a calibration has no photo
+        elif job["results"].get("pgs", {}).get("ok") == "no":
+            job.update(state="failed", output=self._tail(text),
+                       message="No pseudo-global photo: " + job["results"]["pgs"].get("reason", "?") + ".")
         else:
             reason = next((msg for key, msg in REASONS if key in text.lower()), None)
             job.update(state="failed", output=self._tail(text),

@@ -71,6 +71,62 @@ debug[0] = True
 diy = FakeBoard(keys=(("A", "Attract A"), ("B", "Attract B"), ("FLASH", "Photo flash")))
 check("a DIY shows its own three lights", [k for k, _l, _on in lt.LightTest(hw=diy, allowed=lambda: (True, "")).lights()], ["A", "B", "FLASH"])
 
+# --- the party show (Party mode's, at a chosen speed, for a while or until stopped)
+class PartyBoard(FakeBoard):
+    PARTY_STEP_S = 0.2
+    def party(self, step_s, stop, sleep=time.sleep):
+        self.steps, self.step_values = 0, []
+        try:
+            while not stop():
+                self.steps += 1
+                self.step_values.append(step_s() if callable(step_s) else step_s)
+                self.on = {"FLASH"} if self.steps % 2 else {"A1"}
+                time.sleep(0.01)
+        finally:
+            self.on.clear(); self.events.append("party over")
+    def __init__(self):
+        super().__init__(); self.events = []
+pb = PartyBoard()
+P = lt.LightTest(hw=pb, allowed=lambda: (True, ""), busy=lambda: False, party_run_s=0.3)
+check("party: starts", (P.party_start()[0], P.party_running()), (True, True))
+time.sleep(0.1)
+check("party: the lights cycle at Party mode's speed (a step every 0.2 s at 1x)", (pb.steps > 2, pb.step_values[0]), (True, 0.2))
+P.party_speed(+1); time.sleep(0.05)
+check("party: faster takes effect while it runs (2x: a step every 0.1 s)", pb.step_values[-1], 0.1)
+time.sleep(0.4)
+check("party: stops by itself after its run time, every light off", (P.party_running(), pb.on, pb.events[-1]), (False, set(), "party over"))
+P.party_forever(True)
+P.party_start(); time.sleep(0.45)
+check("party, run until stopped: still going after the run time", (P.party_running(), P.party_seconds_left()), (True, None))
+P.party_forever(False)
+check("party: turning 'until stopped' off gives it its run time again", 0 < P.party_seconds_left() <= 1, True)
+check("party: stop", (P.party_stop()[0], P.party_running(), pb.on), (True, False, set()))
+P.party_start(); time.sleep(0.05)
+P.toggle("A2")
+check("party: switching one light stops the show first", (P.party_running(), pb.on), (False, {"A2"}))
+P.all_off()
+P.party_start(); time.sleep(0.05)
+check("party: All off stops it too", (P.all_off()[0], P.party_running(), pb.on), (True, False, set()))
+for _ in range(9): P.party_speed(+1)
+check("party: no faster than 4x", P.speed, 4)
+for _ in range(9): P.party_speed(-1)
+check("party: no slower than a quarter", P.speed, 0.25)
+check("speed labels", [lt.speed_label(x) for x in lt.PARTY_SPEEDS], ["0.25x", "0.5x", "1x", "2x", "4x"])
+P2 = lt.LightTest(hw=PartyBoard(), allowed=lambda: (False, "The light test only works in Debug mode."))
+check("party: refused outside Debug mode", (P2.party_start()[0], P2.party_running()), (False, False))
+
+# --- the flash on its own goes off long before it overheats
+fb = FakeBoard()
+F = lt.LightTest(hw=fb, allowed=lambda: (True, ""), flash_max_on_s=0.2, auto_off_s=5)
+F.toggle("A1"); F.toggle("FLASH")
+check("flash on: with its own, short countdown", (fb.on, 0 < F.flash_seconds_left() <= 1), ({"A1", "FLASH"}, True))
+time.sleep(0.35)
+check("flash: off by itself after its limit; the other lights stay on", (fb.on, F.flash_seconds_left()), ({"A1"}, None))
+F.toggle("FLASH"); F.toggle("FLASH")
+check("flash switched off by hand: its countdown is gone", F.flash_seconds_left(), None)
+F.all_off()
+check("the flash limit is well under a minute (the LEDs overheat)", lt.FLASH_MAX_ON_S <= 30, True)
+
 if failures:
     print(f"\n{failures} check(s) FAILED")
     sys.exit(1)

@@ -50,13 +50,12 @@ ordinary firmware (Python standard library only: no new packages, no systemd uni
 
 ## Using it
 
-1. Put the box in **Debug**, **Party** or **HI POWER** mode. These are the modes
-   that turn the wifi radio on (`configure_wifi_for_mode` in `Scheduler.py`). In
-   **Active** mode the radio is off, so there is nothing to connect to.
+1. Put the box in **Debug** mode -- or HI POWER, if `WEB_CONFIG` is `DEBUG_HIPOWER` (see "Where the web app
+   runs" below). Party mode never runs the web app, and in **Active** mode the wifi radio is off.
 2. In **Debug** the e-ink display shows how to connect (`display_render.render_network`):
    on the box's own hotspot, two QR codes -- **1** joins the hotspot, **2** opens the page;
    on a saved network, "Current Wifi:" with that network's name, and QR code **2**. On the hotspot the
-   footer says "CURRENT WIFI: mothbox-<name>" and code 1's caption says "Airplane mode on". (Party and HI POWER keep the
+   footer says "CURRENT WIFI: mothbox-<name>" and code 1's caption says "Airplane mode on". (HI POWER keeps the
    status screen, with `NetworkName http://192.168.1.5` in its footer.)
 3. Open that address. The home page links to the **Mothbox settings**
    and **Camera settings** editors, and everything else below. Save writes straight to the box.
@@ -77,6 +76,22 @@ box is on and its address. To test the hotspot, go out of range of saved network
 or on the box run `sudo accesspopup -a` (force the hotspot; `sudo accesspopup`
 returns to normal). The hotspot appears at the next 2-minute check, so allow up to 2
 minutes after boot. In **Active** mode the radio is off, so there is none.
+
+## Where the web app runs: WEB_CONFIG (6.2.1)
+
+A row in `mothbox_settings.csv` (and a "Web app" choice in the settings editor), read at every start-up:
+
+| `WEB_CONFIG` | The web app runs in |
+|---|---|
+| `DEBUG` (default) | Debug mode only |
+| `DEBUG_HIPOWER` | Debug and HI POWER |
+| `OFF` | never |
+
+Party mode never runs it. Why (Scripsi's review, Dec 2026): the web app runs as root, over plain http, protected at
+most by a PIN. That is fine in Debug, with a person standing at the box; in HI POWER the box sits on a network for
+hours -- often a shared one, for cloud uploads -- so the web app is only on there if you choose it. A value the
+firmware does not know is treated as `DEBUG` (and logged); the web app refuses to save one. The Status page shows the
+current choice. Switching it to `OFF` from the web app itself warns that the pages go away after the next restart.
 
 ## Which network? (decision, Dec 2026)
 
@@ -139,7 +154,7 @@ reports. To change the priority you only change the NetworkManager side:
 - **Secrets are hidden.** The settings file holds plaintext secrets (`wifipass`,
   `cloud_password`, `cloud_api_key`, `cloud_api_secret`, `web_pin`), so GET shows
   `********`, and saving a file that still has `********` keeps the stored value.
-- **Started by `Scheduler.py`**, detached, in Debug, Party and HI POWER only. No
+- **Started by `Scheduler.py`**, detached, in the modes `WEB_CONFIG` allows (Debug only, by default). No
   systemd unit and no image change. It ends when the box powers off or reboots.
 - **Python standard library only** (`web_config.py`): the box is offline in the
   field, so there is nothing to install.
@@ -151,7 +166,7 @@ reports. To change the priority you only change the NetworkManager side:
   (21 x 21) and gets 4 px squares on the panel -- the sturdiest scan. The join-wifi QR code
   is only ever for the box's own open hotspot, never a saved network (that would show its
   password). Codes are made by `qrcodegen.py` (Project Nayuki, MIT, one pure-Python file,
-  vendored: nothing to install). In Party and HI POWER only the footer changes
+  vendored: nothing to install). In HI POWER (with `DEBUG_HIPOWER`) only the footer changes
   (`NetworkName http://192.168.1.5` in place of the GPS). The screen is redrawn by the
   network watcher when the address changes; `UpdateDisplay.py` takes a lock on the panel so
   the watcher, the boot run and the 10-minute refresh never draw at the same time.
@@ -190,6 +205,8 @@ and the small hooks listed below.
 | `webapp/photo_browser.py` | the Photos pages' data: nights from `photos/` and `photos_backedup/`, cached thumbnails (200 px) and previews (1600 px) in `/var/lib/mothbox/state/thumbs/` |
 | `webapp/log_browser.py` | the Logs pages' data: lists `/home/pi/Desktop/Mothbox/logs/` (whatever files are there) and reads only the end of one (default 100 KB, "show earlier" up to 3.2 MB); whole files are downloaded in chunks. Logs are not scrubbed, so the PIN is what protects them |
 | `webapp/take_test_photo.py` | the Test photo page's job: runs the normal `TakePhoto.py` as its own process, **Debug mode only**, one at a time, reading but never writing the photo pipeline's files; see "Test photo" below |
+| `webapp/test_camera.py` | the Test photo's other types: its own copy of TakePhoto's camera steps, saving into `photos_test/` and its own `test_calibration.txt` |
+| `webapp/power.py` | Restart and Shut down: the guards, the e-ink notice (`UpdateDisplay.py --message`), then the command |
 | `webapp/light_test.py` | the Light test page: one light at a time through `mothbox_hw.light_set()`, Debug mode only, everything off 2 minutes after the last press |
 | `webapp/clock_sync.py` | the Clock page's job: set the system clock and the RTC from the phone's time, clear CLOCK LOST |
 | `webapp/static/` | the moth (from the editors) and the home-screen icons |
@@ -232,6 +249,31 @@ test photo is a normal photo, with TakePhoto's normal rules:
 (An early build switched the Mothbeams on 3 s before the camera and backdated the two state files, to work
 around a box that powered off when its lights came on. That turned out to be a bad cable, so both are gone.)
 
+### The other types (6.2.1)
+
+The page offers five more types under the default. They need the camera to do something TakePhoto would not do
+right now, and **`TakePhoto.py` stays untouched**, so they run `webapp/test_camera.py`: its own copy of TakePhoto's
+steps (the same sensor setup, calibration, flash and watchdogs, the shared `pseudo_global.py` and `mothbox_exif.py`).
+
+| Type | What it does |
+|---|---|
+| Pseudo-global shutter photo | Forces the pseudo-global shutter (Pro only), even with `PseudoGlobalShutter` 0 or too much ambient light; the page shows how much ambient light there was against the box's limit |
+| Regular photo | Mothbeams and flash, the calibrated exposure; never pseudo-global |
+| Run the camera calibration | Autofocus and exposure with the Mothbeams and flash on, and what they found (focus distance, exposure, gain, whether autofocus succeeded). No photo |
+| Calibrated photo without the flash | A regular photo with the flash left off (Mothbeams on): at night it shows how much of the picture the flash makes |
+| Photo without the flash: auto exposure and focus | The camera's own exposure, white balance and focus (Mothbeams on, no flash): a properly exposed view, for aiming the box |
+
+- **"Calibrated" means TakePhoto's rule:** the newest calibration -- the test's own or the box's -- and a new one
+  first if it is older than `AutoCalibrationPeriod` (with `AutoCalibration` 0, the CSV's values). A calibration
+  closes the camera and starts a fresh process for the photo, as TakePhoto does.
+- **Nothing the photo pipeline uses is written.** The box's calibration files and `pgs_state.txt` are only read.
+  The test's own calibration goes to `test_calibration.txt`, which nothing else reads, so the box's photos keep
+  their own calibration. Photos go to `photos_test/<name>_<night>_tests/` (named `..._TEST-PGS.jpg` and so on),
+  never `photos/`, so they never end up in the data or the backups. The Photos pages list them as nights ending
+  in `_tests`. `prepare_image.sh` empties `photos_test/`.
+- They don't wait for `photo_interval` (only TakePhoto keeps to it), take TakePhoto's single-instance lock, and are
+  refused while the Light test's party show runs. Single frames: no HDR.
+
 ## Light test (Debug mode)
 
 One big button per light: on a Pro **Attract A1, A2, A3, External attractor, Photo flash**; on a DIY **Attract A,
@@ -245,6 +287,24 @@ is coloured (UV purple, flash yellow). **All off** switches everything off.
 - Debug mode only, and refused while a photo is being taken (TakePhoto running, or the Test photo).
 - **Everything switches off by itself 2 minutes after the last press** (`light_test.AUTO_OFF_S`), so a phone
   that wandered off never leaves the UV burning. The page shows the countdown.
+- **The flash on its own goes off after 30 s** (`light_test.FLASH_MAX_ON_S`): its LEDs overheat if left on for
+  about a minute (TakePhoto arms a 45 s flash watchdog for the same reason). 6.2.0 let it stay on for 2 minutes.
+
+**Party show (6.2.1):** Party mode's own light show (`mothbox_hw.party()`, now shared with `Party.py`): the flash,
+off, the Mothbeams, everything, off -- over and over. Switching every light and the 12 V rail that often is also a
+stress test of the lights and the power supply. It runs 60 s, or until stopped with **Run until stopped** on, at
+0.25x to 4x Party mode's speed (**Slower** / **Faster**, which work while it runs; 1x is a step every 0.2 s, as in
+Party mode). Pressing a light, **All off** or **Stop** ends it with every light off; no test photo while it runs.
+
+## Restart and shut down (6.2.1)
+
+On the home page, **Restart or shut down** (`webapp/power.py`), each with a confirm step. Pulling the power while
+the box writes is how SD cards get corrupted, so this is the safe way to turn it off before unplugging. What
+happens: the session state becomes `shutting_down` (cron starts no photo), every light goes off (and the party
+show stops), the e-ink shows **SHUT DOWN -- safe to unplug** (with when it wakes up again, from the clock chip's
+alarm, or how to start it) or **RESTARTING**, then `sync` and `shutdown -h now` / `shutdown -r now`, as the
+Scheduler's own power-off. The same guards as the Scheduler: refused while the first-boot disk unpacking runs or a
+photo is being taken; a staged bootloader update turns a shut down into a restart, which finishes it.
 
 ## Clock (setting the time from a phone)
 
@@ -316,7 +376,7 @@ project chose the plain behaviour. If it is ever wanted again, see the git histo
   drop the phone using the web app. In **Debug**, the network watcher (`net_info.py --watch
   --debug`) stops `AccessPopup.timer` the first time it sees the hotspot up, until the next
   boot (logged in `logs/web_config_log.txt`). The hotspot then stays up even if a saved
-  network comes into range. In Party and HI POWER the timer keeps running, and the editors
+  network comes into range. In HI POWER the timer keeps running, and the editors
   still say so if a save is cut off ("Lost the connection -- nothing was saved").
 - **The hotspot has no internet.** Phones may ask to switch networks or drop the
   connection; keep it, or turn mobile data off (see the section above).
@@ -356,7 +416,10 @@ worked and Firefox hung; whether this permission is the cause there was still be
 8. Open **Photos**: nights are listed newest first; open one, thumbnails appear as you scroll; tap one for the preview, then **Download full size** and check the file arrives on the phone.
 9. Open **Logs**: the files are listed, most recently written first; open `Scheduler_log.txt` (newest lines at the bottom), use **Show earlier lines**, and **Download** one to the phone.
 10. In **Debug mode** open **Take a test photo**, read the warning and press the button. The photo is taken, everything goes off again, the page shows the photo, and **Open it to see or download the full size** works. Press the button twice quickly: the second press must not start another. Right after a photo, with `photo_interval` above 1, the page must say how long to wait and reload itself when ready. Note `last_photo_time.txt` and `lastcalibration.txt` before and after: only TakePhoto's own updates (a new photo time, a new calibration time if it calibrated) may appear. In Active, HI POWER or Party the page must say it only works in Debug mode.
-11. In **Debug mode** open **Light test**: each button switches only its own light (A1/A2/A3/EXT must light the lights marked so on the board), the lit buttons are coloured, **All off** works, and with no press for 2 minutes everything goes off by itself.
+10b. **Test photo types:** run **Run the camera calibration** with the target in front of the box: the page shows the focus distance and "Focused". Take a **Pseudo-global shutter photo** (Pro) and a **Regular photo** and compare; **Calibrated photo without the flash** should be much darker at night; **auto exposure and focus** should give a normally exposed view. Each lands in Photos under a night ending in `_tests`, never in the normal nights. Afterwards `aflensposition.txt`, `lastcalibration.txt` and `pgs_state.txt` must be unchanged.
+11. In **Debug mode** open **Light test**: each button switches only its own light (A1/A2/A3/EXT must light the lights marked so on the board), the lit buttons are coloured, **All off** works, and with no press for 2 minutes everything goes off by itself. The flash on its own goes off after 30 s.
+11b. **Party show:** start it: the lights cycle as in Party mode and it stops by itself after 60 s. **Faster** / **Slower** change it while it runs; with **Run until stopped** on it keeps going until **Stop**. Watch the battery voltage on the Status page meanwhile: a supply that browns out here would also brown out in the field.
+11c. **Restart / shut down:** Restart: the box comes back and the page reloads by itself. Shut down: the lights go off, the screen says SHUT DOWN (with the wake-up time if one is set), and the box is off. With **WEB_CONFIG** set to OFF (Mothbox settings, then restart) the web app must not start at all; with DEBUG_HIPOWER it must also run in HI POWER; it must never run in Party mode.
 12. **E-ink in Debug:** away from saved wifi, the screen shows the two QR codes. Scan **1** with the phone camera: it offers to join `mothbox-<name>`. Scan **2**: it opens the page. On a saved network the screen shows that network's name and only QR code **2**. Before an address arrives it shows "WIFI STARTING...", and it redraws by itself once the hotspot is up.
 13. In Debug, keep the phone on the hotspot for 5+ minutes near a saved network: it must not be dropped (the log says the AccessPopup rescans were paused).
 14. Add the page to the phone's home screen: the moth icon appears, and the icon opens the app.

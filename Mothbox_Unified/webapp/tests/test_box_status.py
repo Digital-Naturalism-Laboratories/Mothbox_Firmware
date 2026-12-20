@@ -118,6 +118,9 @@ check("no sensor says no reading", rows(bare, "Power")["Input voltage"], "no rea
 check("no photo yet", rows(bare, "Camera")["Last photo"], "none yet this session")
 check("unknown photo count shows ?", rows(bare, "Storage")["Photos on the box"], "?")
 check("unknown location", rows(bare, "Hardware and GPS")["Location"], "not set")
+check("the web app's setting is shown (Debug only by default)", rows(bare, "Network")["Web app"], "on in Debug only (WEB_CONFIG DEBUG)")
+check("..and DEBUG_HIPOWER", bs.web_app_row({"WEB_CONFIG": "debug_hipower"}), ["Web app", "on in Debug and HI POWER (WEB_CONFIG DEBUG_HIPOWER)"])
+check("..and OFF, whatever the row's case", bs.web_app_row({"web_config": "OFF"}), ["Web app", "off (WEB_CONFIG OFF)"])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:

@@ -204,6 +204,33 @@ except ValueError:
     bad = True
 check("a Pro light name on a DIY is refused, not guessed", bad)
 
+# --------------------------------------------- the party show (Party.py and the web light test) --
+hw, gpio, runs = pro_hw({})
+seen = []
+for name in ("flash_on", "all_lights_off", "attract_on", "all_lights_on"):
+    setattr(hw, name, (lambda n: (lambda: seen.append(n)))(name))
+n = [0]
+def stop_after_7():
+    n[0] += 1
+    return n[0] > 7
+hw.party(step_s=0.0, stop=stop_after_7, sleep=lambda s: None)
+check("party: Party mode's order -- flash, off, Mothbeams, all, off -- and every light off when it stops",
+      seen == ["flash_on", "all_lights_off", "attract_on", "all_lights_on", "all_lights_off", "flash_on", "all_lights_off", "all_lights_off"])
+waits = []
+seen.clear(); n[0] = 0
+hw.party(step_s=lambda: 0.05, stop=stop_after_7, sleep=waits.append)
+check("party: the step time can change while it runs (a function)", waits[:3] == [0.05, 0.05, 0.05])
+seen.clear()
+def boom(): raise RuntimeError("pinctrl died")
+hw.attract_on = boom
+try:
+    hw.party(step_s=0.0, stop=lambda: False, sleep=lambda s: None)
+except RuntimeError:
+    pass
+check("party: an error still leaves every light off", seen[-1] == "all_lights_off")
+party_src = open(os.path.join(str(HERE), "Party.py")).read()
+check("Party.py runs mothbox_hw.party() at its default 0.2 s", "mothbox_hw.party()" in party_src and hw.PARTY_STEP_S == 0.2)
+
 # ---------------------------------------------------------------- power --
 hw, gpio, runs, tmp = install_fakes(FakeBus({0x40}, {(0x40,0x02): swap(3025<<3), (0x40,0x04): swap(1040)}), pinctrl={27:"op dh pn | hi"})
 hw.HARDWARE_FILE.write_text("hardware=pro\nvoltage_sensor=ina219\n")

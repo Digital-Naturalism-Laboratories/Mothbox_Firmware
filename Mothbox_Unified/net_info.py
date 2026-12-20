@@ -268,6 +268,34 @@ def apply_hotspot_name(name, ssid_file=SSID_FILE, run=None):
     return ssid
 
 
+# ------------------------------------------------------------- web app on or off
+#
+# WEB_CONFIG in mothbox_settings.csv (6.2.1, from Scripsi's review): which modes run the web app.
+# The web app runs as root, over plain http, protected at most by a PIN -- fine for a person standing
+# at the box in Debug, too open for a box that sits on a shared network for hours in HI POWER.
+#   OFF            never
+#   DEBUG          Debug mode only (the default)
+#   DEBUG_HIPOWER  Debug and HI POWER
+# Party mode never runs it (a light show: nobody configures a box during it).
+
+WEB_CONFIG_DEFAULT = "DEBUG"
+WEB_CONFIG_MODES = {"OFF": (), "DEBUG": ("DEBUG",), "DEBUG_HIPOWER": ("DEBUG", "HI_POW")}
+_WEB_CONFIG_ALIASES = {"DEBUG_HI_POWER": "DEBUG_HIPOWER", "DEBUG_HI_POW": "DEBUG_HIPOWER",
+                       "DEBUG_AND_HIPOWER": "DEBUG_HIPOWER", "NONE": "OFF", "FALSE": "OFF", "0": "OFF"}
+
+
+def web_config_value(value):
+    """The WEB_CONFIG setting, tidied: OFF, DEBUG or DEBUG_HIPOWER. Missing or unknown -> DEBUG."""
+    v = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
+    v = _WEB_CONFIG_ALIASES.get(v, v)
+    return v if v in WEB_CONFIG_MODES else WEB_CONFIG_DEFAULT
+
+
+def web_app_enabled(setting, mode):
+    """Should the web app run in this mode (mode.txt's value: DEBUG, HI_POW, PARTY, ACTIVE...)?"""
+    return str(mode or "").strip().upper() in WEB_CONFIG_MODES[web_config_value(setting)]
+
+
 # ------------------------------------------------------------- hotspot address
 #
 # The hotspot used to sit at 192.168.50.5. 10.0.0.1 is shorter to type and remember. The same on

@@ -647,6 +647,24 @@ def render_logo(hw="", version=""):
     return image
 
 
+def render_message(title, lines=()):
+    """
+    A whole-screen notice: the logo, an inverted banner, a few centred lines. The web app's
+    Restart / Shut down leave it up (e-ink keeps it with no power): "SHUT DOWN -- safe to unplug".
+    """
+    image, draw = new_canvas()
+    has_logo = _paste_logo(image, WIDTH - 10, 50, 3)
+    y = 58 if has_logo else 10
+    bf, tf = font("banner"), font("text")
+    draw.rectangle([0, y, WIDTH, y + 17], fill=BLACK)
+    title = fit(bf, str(title or "").upper(), WIDTH - 6)
+    draw.text(((WIDTH - text_w(bf, title)) / 2, y + 3), title, font=bf, fill=WHITE)
+    for i, line in enumerate(list(lines)[:3]):
+        line = fit(tf, str(line), WIDTH - 6)
+        draw.text(((WIDTH - text_w(tf, line)) / 2, y + 21 + i * 14), line, font=tf, fill=BLACK)
+    return image
+
+
 def render_wait():
     """First boot: the root filesystem is still expanding. Stays up for minutes."""
     image, draw = new_canvas()

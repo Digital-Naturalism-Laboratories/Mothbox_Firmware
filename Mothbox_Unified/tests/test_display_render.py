@@ -107,6 +107,12 @@ if cv2 is not None:
     check("the saved-wifi screen has only the address code",
           decode_all(r.render_network(dbg, dict(HOT, kind="wifi", qr_wifi=None))), [HOT["qr_url"]])
 
+# --- the notice the web app's Restart / Shut down leave on the screen
+msg_img = r.render_message("SHUT DOWN", ["Safe to unplug.", "Wakes up by itself", "at 21 Dec 19:00."])
+check("notice: 250x122 1-bit", (msg_img.size, msg_img.mode), ((250, 122), "1"))
+check("notice: the banner is inverted", black(msg_img, 2, 62), True)
+check("notice: junk and long lines still render", r.render_message(None, ["x" * 300, None, 5, "extra"]).size, (250, 122))
+
 # --- the widest real auto-names fit beside "100%" without an ellipsis ------
 # (found by measuring every combination wordlist.csv can generate)
 batt100 = 26 + r.text_w(r.font("big"), "100%") + 1 + 3

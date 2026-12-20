@@ -615,6 +615,31 @@ def light_set(key, on):
     print(f"{key} {'on' if on else 'off'}")
 
 
+# ------------------------------------------------------------- party show --
+# PARTY mode's light show (Party.py), also the web app's Light test "party" (webapp/light_test.py):
+# the flash, then the Mothbeams, then everything, over and over. Switching every light and the
+# 12 V rail this often is also a good stress test of the lights and the power supply.
+PARTY_STEP_S = 0.2
+
+
+def party(step_s=PARTY_STEP_S, stop=None, sleep=time.sleep):
+    """
+    Run the party show until stop() returns True (never, by default: Party mode runs until killed).
+    step_s is the pause after each step, or a function returning it (so the speed can change while it
+    runs). Every light is off when it returns.
+    """
+    steps = (flash_on, all_lights_off, attract_on, all_lights_on, all_lights_off)
+    try:
+        while True:
+            for step in steps:
+                if stop is not None and stop():
+                    return
+                step()
+                sleep(step_s() if callable(step_s) else step_s)
+    finally:
+        all_lights_off()
+
+
 def all_lights_on():
     """Everything lit. Used by PARTY mode."""
     if is_pro():

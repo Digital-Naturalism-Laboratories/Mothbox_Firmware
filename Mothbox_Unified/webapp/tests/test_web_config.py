@@ -60,7 +60,7 @@ lights_off_calls = []
 cam = take_test_photo.TestPhoto(script=fake_cam, log_path=os.path.join(ldir, "TestPhoto_log.txt"),
                                 allowed=lambda: (True, "") if debug_mode[0] else (False, "Test photos only work in Debug mode. This box is in Active mode."),
                                 lights_off=lambda: lights_off_calls.append(1),
-                                photo_roots=(pdir,), running=lambda: False, state_dir=state,
+                                photo_roots=(pdir,), running=lambda: False, state_dir=state, pgs_ok=lambda: True,
                                 camera_csv=os.path.join(cust, "camera_settings.csv"))
 import light_test
 class FakeBoard:
@@ -69,13 +69,28 @@ class FakeBoard:
     def light_is_on(self, k): return k in self.on
     def light_set(self, k, on): (self.on.add if on else self.on.discard)(k)
     def all_lights_off(self): self.on.clear()
+    PARTY_STEP_S = 0.01
+    def party(self, step_s, stop, sleep=time.sleep):           # mothbox_hw.party's loop, without the pins
+        self.party_steps = 0
+        try:
+            while not stop():
+                self.party_steps += 1; self.on = {"FLASH"} if self.party_steps % 2 else {"A1", "A2"}
+                sleep(step_s() if callable(step_s) else step_s)
+        finally:
+            self.on.clear()
 board = FakeBoard()
 lights_test = light_test.LightTest(hw=board, allowed=lambda: (True, "") if debug_mode[0] else (False, "The light test only works in Debug mode."),
                                    busy=lambda: cam.status()["state"] == "running")
+import power as power_mod
+power_calls = []
+pw = power_mod.Power(busy=lambda: "", expanding=lambda: False, eeprom_pending=lambda: False,
+                     lights_off=lambda: power_calls.append("lights off"), set_state=lambda: power_calls.append("state"),
+                     display=lambda t, l: power_calls.append(("display", t)), run=lambda cmd: power_calls.append(cmd),
+                     sleep=lambda s: None, wake=lambda: None, before=lambda: power_calls.append("show stop"))
 import box_status
 box_status.read_sensors = lambda: dict(at=time.time(), lux=4.0, temps=[], v5=5.1, throttled=None, lights_on=[])   # no real sensors here
 server = wc.make_server(wc.Store(cust, state), 0, host="127.0.0.1", photos=photo_browser.Photos([pdir], os.path.join(tmp, "thumbs")),
-                        logs=log_browser.Logs(ldir), testphoto=cam, lighttest=lights_test,
+                        logs=log_browser.Logs(ldir), testphoto=cam, lighttest=lights_test, power=pw,
                         set_clock=lambda ms, state_dir=None: (clock_calls.append(ms) or (True, "The box's clock is set to this phone's time.")))
 port = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -182,7 +197,7 @@ end = time.time() + 10
 while cam.status()["state"] == "running" and time.time() < end: time.sleep(0.1)
 c, h = req("GET", "/testphoto")
 night_ph = "luna_2025-06-10T23-15-00-05-00.jpg"
-check("when done the page shows the photo and links the full size", (c, f"/img/view/{NIGHT}/{night_ph}" in h, f"/photos/{NIGHT}/{night_ph}" in h, "Take another" in h, "refresh" in h), (200, True, True, True, False))
+check("when done the page shows the photo, links the full size, and offers the types again", (c, f"/img/view/{NIGHT}/{night_ph}" in h, f"/photos/{NIGHT}/{night_ph}" in h, 'name="kind"' in h, "refresh" in h), (200, True, True, True, False))
 check("..and the new photo is in the Photos list", night_ph in req("GET", "/photos/" + NIGHT)[1], True)
 c, body, hd = rawget(f"/img/thumb/{NIGHT}/{night_ph}")
 check("..with a working thumbnail", (c, body[:2]), (200, b"\xff\xd8"))
@@ -220,7 +235,10 @@ check("only the listed icons are served", (rawget("/static/../web_config.py")[0]
 # --- the light test
 check("home links to the light test", "/lights" in req("GET", "/")[1], True)
 c, h = req("GET", "/lights")
-check("light page has one button per light, all off", (c, h.count('action="/lights/'), "Attract A1" in h, "Photo flash" in h, 'class="uv on"' in h), (200, 6, True, True, False))
+light_forms = [x.split('"')[0] for x in h.split('action="/lights/')[1:]]
+check("light page has one button per light, all off", (c, len([f for f in light_forms if not f.startswith("party") and f != "off"]), "Attract A1" in h, "Photo flash" in h, 'class="uv on"' in h), (200, 5, True, True, False))
+check("..and the party show's controls", sorted(f for f in light_forms if f.startswith("party")),
+      ["party/faster", "party/forever-on", "party/slower", "party/start"])
 check("GET never switches anything", board.on, set())
 code, _, hd = rawpost("/lights/A2")
 check("a press switches that light and returns to the page", (code, hd.get("location"), board.on), (303, "/lights", {"A2"}))
@@ -265,6 +283,83 @@ open(os.path.join(state, "clock_battery.txt"), "w").write("clock_lost=1\nsetting
 check("CLOCK LOST: the clock page says so", "CLOCK LOST" in req("GET", "/clock")[1], True)
 check("..and the home banner is marked to show", 'data-lost="1"' in req("GET", "/")[1], True)
 os.remove(os.path.join(state, "clock_battery.txt"))
+
+# --- the test photo types
+c, h = req("GET", "/testphoto")
+check("the test photo page lists the six types, the default chosen",
+      (h.count('name="kind"'), 'value="normal" required checked' in h, all(f'value="{k}"' in h for k in take_test_photo.KINDS)), (6, True, True))
+started = []
+real_start = cam.start
+cam.start = lambda kind="normal": (started.append(kind) or (True, "Started."))
+def postform2(path, fields):
+    body = "&".join(f"{k}={v}" for k, v in fields.items()).encode()
+    c2 = _hc.HTTPConnection("127.0.0.1", port, timeout=5)
+    c2.request("POST", path, body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/x-www-form-urlencoded"})
+    r = c2.getresponse(); b = r.read().decode(); c2.close(); return r.status, b
+check("the chosen type is started", (postform2("/testphoto", {"kind": "calibrate"})[0], started), (303, ["calibrate"]))
+cam.start = real_start
+cam._job = dict(state="done", kind="calibrate", started=time.time(), finished=time.time(), paths=[], message="", output=[],
+                results={"calibration": {"kind": "flash", "lens": "6.25", "focus": "about 16 cm", "exposure_us": "500", "gain": "2.5", "af": "Focused"}})
+c, h = req("GET", "/testphoto")
+check("a calibration shows what it found, and that the box's own photos keep theirs",
+      ("Calibration done" in h, "about 16 cm (lens 6.25)" in h, "500 µs" in h, "keep their own calibration" in h), (True, True, True, True))
+cam._job = dict(state="failed", kind="pgs", started=time.time(), finished=time.time(), paths=[], output=[],
+                message="No pseudo-global photo: missed.", results={"pgs": {"ok": "no", "reason": "missed"}})
+check("a failed type says which one", "Pseudo-global shutter photo</b>: No pseudo-global photo" in req("GET", "/testphoto")[1], True)
+cam._job = None
+
+# --- the party show
+c, body, hd = rawpost("/lights/party/start")
+time.sleep(0.15)
+c, h = req("GET", "/lights")
+check("the party show starts, the page says so and refreshes", (lights_test.party_running(), "Party show running" in h, 'content="5"' in h), (True, True, True))
+check("..its lights really cycle", board.party_steps > 2, True)
+check("..and stops by itself after a while (it is not set to run until stopped)", "stops by itself in" in h, True)
+c, h = req("GET", "/testphoto")
+check("no test photo while the party show runs", ("party show is running" in h, 'name="kind"' in h), (True, False))
+rawpost("/lights/party/faster"); rawpost("/lights/party/faster")
+check("faster, twice", lights_test.speed, 4)
+rawpost("/lights/party/faster")
+check("..and no faster than 4x", lights_test.speed, 4)
+for _ in range(6): rawpost("/lights/party/slower")
+check("slower: down to a quarter speed", lights_test.speed, 0.25)
+rawpost("/lights/party/forever-on")
+check("run until stopped", (lights_test.forever, lights_test.party_seconds_left(), "runs until you stop it" in req("GET", "/lights")[1]), (True, None, True))
+rawpost("/lights/party/stop")
+check("stop: the show ends and every light is off", (lights_test.party_running(), board.on), (False, set()))
+rawpost("/lights/party/forever-off")
+lights_test.speed = 1
+
+# --- restart and shut down
+check("home links to restart / shut down", "/power" in req("GET", "/")[1], True)
+c, h = req("GET", "/power")
+check("the power page offers both", (c, 'href="/power/restart"' in h, 'href="/power/shutdown"' in h), (200, True, True))
+c, h = req("GET", "/power/shutdown")
+check("shut down asks first, and says it stays off without a wake-up", (c, 'action="/power/shutdown"' in h, "stays off until" in h, power_calls), (200, True, True, []))
+c, h = postform2("/power/shutdown", {})
+time.sleep(0.2)
+check("yes: the lights go off, the screen says SHUT DOWN, then the box powers off",
+      (c, power_calls[:4], power_calls[4], power_calls[-1][1:]),
+      (200, ["state", "show stop", "lights off", ("display", "SHUT DOWN")], ["sync"], ["-h", "now"]))
+check("..and the page says when it is safe to unplug", "safe to unplug" in h, True)
+c, h = postform2("/power/restart", {})
+check("a second action while it is going down is refused", (c, "already shutting down" in h), (409, True))
+pw.started = None
+power_calls.clear()
+c, h = postform2("/power/restart", {})
+time.sleep(0.2)
+check("restart: RESTARTING on the screen, then shutdown -r", (power_calls[3], power_calls[-1][1:], 'url=/' in h), (("display", "RESTARTING"), ["-r", "now"], True))
+pw.started = None
+check("an unknown power action is 404", (req("GET", "/power/explode")[0], postform2("/power/explode", {})[0]), (404, 404))
+
+def put_settings(text):
+    return req("PUT", "/mothbox_settings.csv", text.encode())
+base_csv = on_disk("mothbox_settings.csv")
+code, msg = put_settings(base_csv.replace("WEB_CONFIG,DEBUG,", "WEB_CONFIG,SOMETIMES,"))
+check("a WEB_CONFIG the firmware doesn't know is refused, with the choices", (code, "OFF, DEBUG or DEBUG_HIPOWER" in msg), (400, True))
+code, msg = put_settings(base_csv.replace("WEB_CONFIG,DEBUG,", "WEB_CONFIG,DEBUG_HIPOWER,"))
+check("DEBUG_HIPOWER is saved", (code, "WEB_CONFIG,DEBUG_HIPOWER," in on_disk("mothbox_settings.csv")), (200, True))
+put_settings(base_csv)
 check("status page never shows a secret", "hunter2" in st_html + req("GET", "/status.json")[1], False)
 check("camera editor served", req("GET", "/camera_settings_editor.html")[0], 200)
 check("settings editor served", req("GET", "/mothbox_settings_editor.html")[0], 200)
@@ -375,7 +470,7 @@ check("photo images are refused without sign-in", [raw("GET", p)[0] for p in (f"
 check("log pages redirect to sign in", (raw("GET", "/logs")[0], raw("GET", "/logs/Big_log.txt")[2].get("location")), (303, "/login?next=/logs/Big_log.txt"))
 check("log download is not given without sign-in", raw("GET", "/logs/Big_log.txt/download")[0] in (303, 401), True)
 check("test photo page redirects to sign in", (raw("GET", "/testphoto")[0], raw("GET", "/testphoto")[2].get("location")), (303, "/login?next=/testphoto"))
-check("the button does nothing without sign-in", (raw("POST", "/testphoto")[0], cam.status()["state"]), (401, "failed"))
+check("the button does nothing without sign-in", (raw("POST", "/testphoto")[0], cam.status()["state"] == "running"), (401, False))
 check("status JSON is refused without sign-in", raw("GET", "/status.json")[0], 401)
 check("CSV GET is 401", raw("GET", "/mothbox_settings.csv")[0], 401)
 check("CSV PUT is 401", raw("PUT", "/camera_settings.csv", body=good_cam.encode())[0], 401)

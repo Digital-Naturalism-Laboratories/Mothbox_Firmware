@@ -72,6 +72,13 @@ What differs per board, all handled inside `mothbox_hw.py`:
 
 # Changelog
 
+## 6.2.1 -- web app: on/off setting, restart and shut down, test photo types, party show
+
+- **`WEB_CONFIG`** (Mothbox settings, "Web app"): `DEBUG` (default) runs the web app in Debug mode only, `DEBUG_HIPOWER` in Debug and HI POWER, `OFF` never. Party mode never runs it (6.2.0 ran it in Debug, Party and HI POWER). From Scripsi's review: a root web app on plain http with at most a PIN is too open for a box sitting on a shared network for hours.
+- **Restart or shut down** from the web app, with a confirm step: lights off, the e-ink says SHUT DOWN (safe to unplug, and when it wakes) or RESTARTING, then the Scheduler's own power-off command. Refused while the disk is still unpacking or a photo is being taken; a staged bootloader update turns a shut down into a restart.
+- **Test photo types**: besides the default (TakePhoto.py, unchanged), a forced pseudo-global or regular photo, the camera calibration on its own, a calibrated photo without the flash, and a photo without the flash with auto exposure and focus. They run `webapp/test_camera.py`, which has TakePhoto's steps but never writes the box's calibration or pseudo-global state, keeps its own calibration, and saves into `photos_test/` (nights ending in `_tests`), never `photos/`.
+- **Light test**: the party show -- Party mode's light show, also a stress test of the lights and power supply -- for 60 s or until stopped, at 0.25x-4x speed. `Party.py` now runs the same `mothbox_hw.party()`. **The flash on its own now goes off after 30 s** (6.2.0 allowed 2 minutes; its LEDs overheat after about one).
+
 ## 6.2.0 -- settings from a phone (web app)
 
 In Debug, Party and HI POWER the box serves a small web app: join its network (known wifi first, hotspot as the fallback), open its address, and use it from a phone or laptop. No SD card needed. Design, decisions and the phone test checklist: `Mothbox_Unified/webapp/README.md`. **Run `webapp/setup_hotspot.sh` once on the image master** (per-box hotspot name).

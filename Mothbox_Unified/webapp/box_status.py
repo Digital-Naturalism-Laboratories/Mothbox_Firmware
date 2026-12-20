@@ -210,6 +210,18 @@ def hardware_rows(state_dir, settings, hw):
     return rows
 
 
+def web_app_row(settings):
+    """Where the web app runs (WEB_CONFIG): read at start-up, so this is what the box is doing now."""
+    try:
+        import net_info
+        raw = next((v for k, v in settings.items() if k.upper() == "WEB_CONFIG"), "")
+        value = net_info.web_config_value(raw)
+    except Exception:
+        return ["Web app", UNKNOWN]
+    text = {"OFF": "off", "DEBUG": "on in Debug only", "DEBUG_HIPOWER": "on in Debug and HI POWER"}[value]
+    return ["Web app", f"{text} (WEB_CONFIG {value})"]
+
+
 READ = object()                         # 'read it for real' (None means 'not known')
 
 
@@ -298,7 +310,7 @@ def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=RE
                   dict(title="Sensors", rows=sensor_rows(sensors, power.get("hw"))),
                   dict(title="Clock", rows=clock_rows(state_dir, now, ctl("utc.txt", "utc", "?"))),
                   dict(title="Hardware and GPS", rows=hardware_rows(state_dir, settings, power.get("hw"))),
-                  dict(title="Network", rows=network_rows())])
+                  dict(title="Network", rows=network_rows() + [web_app_row(settings)])])
 
 
 def _bare_number(state_dir, name):

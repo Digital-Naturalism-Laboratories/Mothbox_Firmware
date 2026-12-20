@@ -162,6 +162,15 @@ check("not up: changed but not brought up", (["nmcli", "connection", "up", "Acce
 def boom(cmd): raise OSError("no nmcli")
 check("no nmcli: returns False, does not raise", ni.apply_hotspot_address(run=boom), False)
 
+# --- WEB_CONFIG: which modes run the web app
+check("default (missing): Debug only", [ni.web_app_enabled(None, m) for m in ("DEBUG", "HI_POW", "PARTY", "ACTIVE")], [True, False, False, False])
+check("DEBUG", [ni.web_app_enabled("DEBUG", m) for m in ("DEBUG", "HI_POW", "PARTY")], [True, False, False])
+check("DEBUG_HIPOWER: Debug and HI POWER, never Party", [ni.web_app_enabled("DEBUG_HIPOWER", m) for m in ("DEBUG", "HI_POW", "PARTY", "ACTIVE")], [True, True, False, False])
+check("OFF: never", [ni.web_app_enabled("OFF", m) for m in ("DEBUG", "HI_POW")], [False, False])
+check("spelling is forgiven", [ni.web_config_value(v) for v in ("debug", " debug_hipower ", "DEBUG-HI-POWER", "off", "none")],
+      ["DEBUG", "DEBUG_HIPOWER", "DEBUG_HIPOWER", "OFF", "OFF"])
+check("junk means the default, Debug only", ni.web_config_value("sometimes"), "DEBUG")
+
 if failures:
     print(f"\n{failures} check(s) FAILED")
     sys.exit(1)

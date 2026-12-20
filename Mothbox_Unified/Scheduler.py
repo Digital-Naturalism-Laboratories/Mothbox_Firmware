@@ -529,6 +529,7 @@ SETTING_DEFAULTS = {
     "hi_power_always": False,  # Active runs as HI POWER (for a DIY, which has no HI switch)
     "gps": False,              # a GPS module is installed: read it at boot (else skip, ~10 s saved)
     "cloud_upload": False,     # Cloud_Backup.py uploads photos (HI POWER only)
+    "web_config": "DEBUG",     # WEB_CONFIG: which modes run the web app (net_info.web_app_enabled)
 }
 
 
@@ -656,6 +657,12 @@ def load_settings(filename):
                 elif setting == "web_pin":
                     # The phone-config web app's optional PIN: read only by web_config.py.
                     pass
+                elif setting.upper() == "WEB_CONFIG":
+                    # OFF | DEBUG (default) | DEBUG_HIPOWER: which modes start the web app.
+                    result["web_config"] = net_info.web_config_value(value)
+                    if result["web_config"] != value.strip().upper():
+                        print(f"WARNING: WEB_CONFIG '{value.strip()}' is not OFF, DEBUG or DEBUG_HIPOWER "
+                              f"-- using {result['web_config']}")
                 elif setting.startswith("cloud_"):
                     # The connection and timing: read directly by Cloud_Backup.py.
                     pass
@@ -1418,7 +1425,7 @@ def run_script(script_path, *args, show_output=True, timeout_s=180):
 
 def start_web_config():
     """
-    DEBUG / PARTY / HI POWER only (the modes with wifi): start the phone-config web app
+    The modes WEB_CONFIG allows (Debug by default; HI POWER too with DEBUG_HIPOWER): start the phone-config web app
     (webapp/web_config.py, see webapp/README.md) as a detached background process. Never raises and
     never waits: a web-server problem must not stop the box booting or the session starting.
     Running Scheduler.py again by hand is safe: a second web app finds port 80 taken and exits.
@@ -2200,10 +2207,14 @@ except Exception as e:
 
 configure_wifi_for_mode(mode)
 
-# Wifi modes: the settings web app starts as soon as the radio is on, so it is listening
-# by the time the network has an address (the display shows it at LAUNCH -- Display).
-if mode in ("DEBUG", "PARTY", "HI_POW"):
+# The settings web app starts as soon as the radio is on, so it is listening by the time the
+# network has an address (the display shows it at LAUNCH -- Display). WEB_CONFIG says in which
+# modes: Debug only by default, Debug and HI POWER, or never; never in Party.
+WEB_APP_ON = net_info.web_app_enabled((settings or {}).get("web_config"), mode)
+if WEB_APP_ON:
     start_web_config()
+elif mode in ("DEBUG", "PARTY", "HI_POW"):
+    log_info(f"Web app off in {mode} mode (WEB_CONFIG={(settings or {}).get('web_config', 'DEBUG')})")
 
 log_section("CONFIGURATION -- WiFi Provisioning")
 handle_wifi_provisioning(settings.get("ssid", None), settings.get("wifipass", None), mode)
@@ -2321,11 +2332,11 @@ else:
 log_section("LAUNCH -- Display")
 log_info("Updating ePaper display (if available)...")
 GPIO.cleanup()
-if mode in ("DEBUG", "PARTY", "HI_POW"):
+if WEB_APP_ON:
     # The web app started at CONFIGURATION -- WiFi. In DEBUG the screen is the "how to connect"
-    # screen, so give the network a moment to hand out an address first; PARTY and HI POWER
-    # don't wait (a HI POWER session should not start later for a footer). Whatever arrives
-    # later is picked up by the watcher, which redraws the display.
+    # screen, so give the network a moment to hand out an address first; HI POWER doesn't wait
+    # (a session should not start later for a footer). Whatever arrives later is picked up by the
+    # watcher, which redraws the display. With the web app off there is no address to show.
     if mode == "DEBUG":
         _addr = wait_for_address()
         log_info(f"Network address for the display: {_addr!r}" if _addr else

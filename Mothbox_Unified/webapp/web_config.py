@@ -75,6 +75,7 @@ sys.path.insert(0, PARENT)
 sys.path.insert(0, HERE)
 import clock_sync
 import light_test
+import power as power_mod
 import log_browser
 import photo_browser
 import take_test_photo
@@ -87,7 +88,8 @@ except Exception:                              # running on a dev machine
     DEFAULT_DIR = os.path.join(PARENT, "..", "mothbox_custom_Unified")
     DEFAULT_STATE = "/tmp/mothbox_state"
 
-PHOTO_ROOTS = ("/home/pi/Desktop/Mothbox/photos", "/home/pi/Desktop/Mothbox/photos_backedup")
+PHOTO_ROOTS = ("/home/pi/Desktop/Mothbox/photos", "/home/pi/Desktop/Mothbox/photos_backedup",
+               "/home/pi/Desktop/Mothbox/photos_test")       # the Test photo's other types (nights ending in _tests)
 PORT_FILE = "/run/mothbox_web_port"           # net_info.web_port() reads it (the e-ink footer)
 MAX_BODY = 256 * 1024                          # the real files are ~10-20 KB
 PLACEHOLDER = "********"                       # shown instead of a stored secret
@@ -222,6 +224,11 @@ def validate_settings(rows, tz_file):
     for r in rows[1:]:
         if len(r) >= 2 and r[0].strip() == "timezone" and tzs and r[1].strip() not in tzs:
             raise Rejected(f"Unknown timezone {r[1].strip()!r}.")
+        if len(r) >= 2 and r[0].strip().upper() == "WEB_CONFIG":
+            import net_info
+            v = r[1].strip().upper().replace("-", "_").replace(" ", "_")
+            if v and net_info.web_config_value(v) != net_info._WEB_CONFIG_ALIASES.get(v, v):
+                raise Rejected(f"WEB_CONFIG must be OFF, DEBUG or DEBUG_HIPOWER (got {r[1].strip()!r}).")
 
 
 # -------------------------------------------------------------------- storage
@@ -374,6 +381,7 @@ SECTIONS = {             # section -> (breadcrumb label, link, accent colour)
     "logs":     ("Logs", "/logs", "#4f5b66"),
     "test":     ("Tests", None, "#a5361f"),
     "pin":      ("PIN", "/pin", "#6b4f8a"),
+    "power":    ("Restart or shut down", "/power", "#5a5f66"),
 }
 
 STYLE = """
@@ -412,6 +420,15 @@ STYLE = """
  .lights button.uv.on{background:#7b3fd1;border-color:#4b1f8f;color:#fff}.lights button.uv.on small{color:#e6d9ff}
  .lights form:last-child:nth-child(odd){grid-column:1/-1}
  .hint{color:var(--muted);font-size:.9rem}.net{margin-top:1.6rem}
+ main p a,main td a{color:var(--accent);font-weight:600}
+ .kinds{display:grid;gap:.5rem;margin:1rem 0}
+ .kinds label.kind{display:flex;gap:.7rem;align-items:flex-start;padding:.7rem .8rem;background:var(--panel);border:2px solid var(--line);border-radius:.6rem;cursor:pointer}
+ .kinds label.kind:has(input:checked){border-color:var(--accent)}.kinds label.off{opacity:.55;cursor:default}
+ .kinds input{margin-top:.25rem;width:auto;transform:scale(1.3)}.kinds small{display:block;color:var(--muted);font-size:.85rem;margin-top:.15rem}
+ .speed{display:flex;align-items:center;gap:.8rem;margin:.8rem 0}.speed span{font-size:1.05rem}
+ .speed button{padding:.7rem 1.1rem;font:inherit;border-radius:.5rem;border:2px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+ button.toggle{display:block;width:100%;text-align:left;padding:.8rem 1rem;font:inherit;border-radius:.6rem;border:2px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+ button.toggle.on{border-color:var(--accent)}button.toggle small{display:block;color:var(--muted);font-size:.85rem}
 """
 
 _box_name_source = [lambda: ""]          # make_handler() points this at the box's name.txt
@@ -505,12 +522,14 @@ def home_page(name="", pin_on=False, box_s=None, clock_lost=False):
 {card("/camera_settings_editor.html", "Camera settings", "Focus, exposure, calibration, image format", "settings")}
 <h2>Check</h2>
 {card("/status", "Status", "What the box is doing: mode, schedule, battery, storage, alerts", "status")}
-{card("/testphoto", "Take a test photo", "One photo now, shown here, to check the view and focus (Debug mode)", "test")}
-{card("/lights", "Light test", "Switch each light on and off by itself (Debug mode)", "test")}
+{card("/testphoto", "Take a test photo", "One photo now, or the calibration, a photo without the flash... (Debug mode)", "test")}
+{card("/lights", "Light test", "Each light on and off by itself, or the party show (Debug mode)", "test")}
 {card("/clock", "Clock", "The box's time next to this phone's; set it from this phone", "clock")}
 <h2>Look back</h2>
 {card("/photos", "Photos", "Browse the nights, see and download photos", "photos")}
 {card("/logs", "Logs", "Read or download the box's log files", "logs")}
+<h2>The box</h2>
+{card("/power", "Restart or shut down", "Turn the box off safely before unplugging it, or start it again", "power")}
 <h2>Access</h2>
 {card("/pin", "Web app PIN", pin_line, "pin")}
 {card("/logout", "Sign out", "Sign this phone out", "pin", method="post") if pin_on else ""}
@@ -594,57 +613,123 @@ def testphoto_steps(recalibrates):
     return '<ol class="steps">' + "".join(f"<li>{s}</li>" for s in steps) + "</ol>"
 
 
-def testphoto_page(st, found, available, why, recalibrates=True, wait_s=0):
+def kind_choices(kinds, selected, disabled):
+    """The radio list of test photo types. disabled: {kind: why} for types that can't run now."""
+    out = []
+    for key, (label, what) in kinds.items():
+        why = disabled.get(key)
+        checked = " checked" if key == selected and not why else ""
+        dis = " disabled" if why else ""
+        out.append(f'<label class="kind{" off" if why else ""}"><input type="radio" name="kind" value="{key}" required{checked}{dis}>'
+                   f'<span><b>{html.escape(label)}</b><small>{html.escape(why or what)}</small></span></label>')
+    return '<div class="kinds">' + "".join(out) + "</div>"
+
+
+def results_rows(results):
+    """What test_camera.py reported, as table rows."""
+    rows = []
+    cal = results.get("calibration")
+    if cal:
+        focus = f'{cal.get("focus", "?")} (lens {cal.get("lens", "?")})'
+        rows += [["Calibration", "new" + (" (no flash: auto)" if cal.get("kind") == "auto" else "")],
+                 ["Focus", focus + ("" if cal.get("af") == "Focused" else f' -- autofocus {cal.get("af", "?").lower()}, kept the old focus')],
+                 ["Exposure", f'{cal.get("exposure_us", "?")} µs'], ["Gain", cal.get("gain", "?")]]
+    st = results.get("settings")
+    if st and not cal:
+        rows += [["Focus", f'{st.get("focus", "?")} (lens {st.get("lens", "?")})'], ["Exposure", f'{st.get("exposure_us", "?")} µs'],
+                 ["Gain", st.get("gain", "?")], ["Calibration used", st.get("source", "?")]]
+    pgs = results.get("pgs")
+    if pgs and pgs.get("ok") == "yes":
+        rows.append(["Ambient light", f'{pgs.get("ambient", "?")} (the flash alone: {pgs.get("target", "?")}; the box allows '
+                     f'{pgs.get("limit", "?")} of it)' + (" -- too bright for a clean pseudo-global photo, taken anyway"
+                                                           if pgs.get("too_bright") == "yes" else "")])
+        rows.append(["Flash", f'{pgs.get("pulse_us", "?")} µs, gain {pgs.get("gain", "?")}, Mothbeams off {pgs.get("lights_off_s", "?")} s'])
+    ph = results.get("photo")
+    if ph:
+        rows.append(["Photo", f'exposure {ph.get("exposure_us", "?")} µs, gain {ph.get("gain", "?")}, flash {ph.get("flash", "?")}'])
+    return rows
+
+
+def _table(rows):
+    return ("<table>" + "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>" for k, v in rows)
+            + "</table>") if rows else ""
+
+
+def testphoto_page(st, found, available, why, recalibrates=True, wait_s=0, kinds=None, disabled=None):
     """
     st: TestPhoto.status(); found: [(night, photo item)] for the files it saved that are in the photo list;
-    available/why: TestPhoto.availability(). No JavaScript: a running job just refreshes the page.
+    available/why: Debug mode (and the camera free) at all; disabled: {kind: why} for single types (the default
+    while photo_interval runs, the pseudo-global shutter on a DIY). No JavaScript: a running job refreshes the page.
     """
+    import take_test_photo
+    kinds = kinds or take_test_photo.KINDS
+    disabled = disabled or {}
     state = st["state"]
-    button = lambda label: f'<form method="post" action="/testphoto"><button class="go">{label}</button></form>'
-    again = (lambda label: button(label)) if available else (lambda label: f'<p class="msg bad">{html.escape(why)}</p>')
-    head = f'<meta http-equiv="refresh" content="{min(wait_s + 1, 60)}">' if wait_s else ""
+    kind = st.get("kind", "normal")
+    label = kinds.get(kind, ("Test photo", ""))[0]
+    selected = kind if kind in kinds else "normal"
+
+    def form(button_label):
+        if not available:
+            return f'<p class="msg bad">{html.escape(why)}</p>'
+        return (f'<form method="post" action="/testphoto">{kind_choices(kinds, selected, disabled)}'
+                f'<button class="go">{button_label}</button></form>')
+
+    head = f'<meta http-equiv="refresh" content="{min(wait_s + 1, 60)}">' if wait_s and state != "running" else ""
+    res = _table(results_rows(st.get("results") or {}))
     if state == "running":
         head = '<meta http-equiv="refresh" content="3">'
-        body = (f'<p class="msg good">Working&hellip; {int(st["elapsed"])} s. The lights may be on: do not look into the box. '
-                f'This page updates by itself.</p>' + testphoto_steps(recalibrates))
+        body = (f'<p class="msg good"><b>{html.escape(label)}</b>: working&hellip; {int(st["elapsed"])} s. The lights may be on: '
+                f'do not look into the box. This page updates by itself.</p>'
+                + (testphoto_steps(recalibrates) if kind == "normal" else ""))
     elif state == "done" and found:
         night, p = found[0]
         n, f = quote(night, safe=""), quote(p["name"], safe="")
         more = "".join(
             f'<a href="/photos/{quote(nt, safe="")}/{quote(q["name"], safe="")}">{html.escape(photo_browser.caption(q["name"]))}</a> '
             for nt, q in found[1:])
-        body = (f'<a href="/photos/{n}/{f}"><img class="big" alt="test photo" src="/img/view/{n}/{f}"></a>'
+        where = ("Saved with the other photos of " + html.escape(night) if kind == "normal" else
+                 f"Saved with the test photos ({html.escape(night)}), not with the data")
+        body = (f'<p class="msg good"><b>{html.escape(label)}</b></p>'
+                f'<a href="/photos/{n}/{f}"><img class="big" alt="test photo" src="/img/view/{n}/{f}"></a>'
                 f'<p class="hint">{html.escape(photo_browser.caption(p["name"]))} &middot; {photo_browser.format_size(p["size"])}. '
-                f'Saved with the other photos of {html.escape(night)}. <a href="/photos/{n}/{f}">Open it to see or download the full size.</a></p>'
-                + (f'<p class="hint">The rest of the HDR set: {more}</p>' if more else "")
-                + '<p class="hint">The lights are off again.</p>'
-                + again("Take another"))
+                f'{where}. <a href="/photos/{n}/{f}">Open it to see or download the full size.</a></p>'
+                + (f'<p class="hint">The rest of the HDR set: {more}</p>' if more else "") + res
+                + '<p class="hint">The lights are off again.</p><h2>Another</h2>' + form("Take a test photo"))
+    elif state == "done" and kind == "calibrate":
+        body = (f'<p class="msg good"><b>Calibration done.</b> The next test photos use it; the box\'s own photos keep '
+                f'their own calibration (they calibrate by themselves in a session).</p>{res}'
+                '<p class="hint">The lights are off again.</p><h2>Another</h2>' + form("Take a test photo"))
     elif state == "done":
         body = ('<p class="msg good">The photo was taken, but it is not in the photo list yet. '
-                '<a href="/photos">Look in Photos.</a></p>' + again("Take another"))
+                '<a href="/photos">Look in Photos.</a></p>' + res + form("Take another"))
     elif state == "failed":
         tail = ("<pre class=\"log\">" + html.escape("\n".join(st.get("output") or [])) + "</pre>") if st.get("output") else ""
-        body = (f'<p class="msg bad">{html.escape(st["message"])}</p>{tail}'
-                '<p class="hint">The lights have been switched off again. <a href="/logs/TestPhoto_log.txt">The whole log of this test</a></p>' + again("Try again"))
+        body = (f'<p class="msg bad"><b>{html.escape(label)}</b>: {html.escape(st["message"])}</p>{tail}{res}'
+                '<p class="hint">The lights have been switched off again. <a href="/logs/TestPhoto_log.txt">The whole log of this test</a></p>'
+                + form("Try again"))
     elif available:
         body = ('<p class="msg bad"><b>The lights switch on during the photo.</b> The Mothbeams (UV) are bright '
                 'and the flash is brighter: keep your eyes and skin away from the box, and do not look into it.</p>'
-                '<p class="hint">Takes a photo now, exactly like a scheduled one, and saves it with the others. What happens:</p>'
-                + testphoto_steps(recalibrates) + button("Take a test photo"))
+                '<p class="hint">The default takes a photo exactly like a scheduled one. What happens then:</p>'
+                + testphoto_steps(recalibrates) +
+                '<p class="hint">The other types are for testing: they are saved apart from the data (Photos, the nights '
+                'ending in <i>_tests</i>) and never change the box\'s own settings or calibration.</p>'
+                + form("Take a test photo"))
     else:
         body = f'<p class="msg bad">{html.escape(why)}</p>'
     return page("Test photo", f'<h1>Take a test photo</h1>{body}', head=head,
                 section="test", crumbs=[("Test photo", None)])
 
 
-LIGHT_NOTES = {"FLASH": "the white photo light"}
-
-
-def lights_page(lights, available, why, seconds_left=None, message=""):
+def lights_page(lights, available, why, seconds_left=None, message="", party=None, flash_left=None):
     """
-    The Light test: one big button per light, lit when the light is on. Pressing it switches that light the
-    other way (a form POST, so no JavaScript); 'All off' switches everything off.
+    The Light test: one big button per light, lit when the light is on (a form POST each, so no JavaScript);
+    'All off'; and the party show with its speed and 'run until stopped'.
+    party: dict(running, speed, forever, left) from LightTest.
     """
+    import light_test
+    party = party or {}
     if not available:
         body = f'<p class="msg bad">{html.escape(why)}</p>'
     else:
@@ -656,13 +741,88 @@ def lights_page(lights, available, why, seconds_left=None, message=""):
         timer = (f'<p class="hint">Everything switches off by itself {seconds_left} s after the last press.</p>'
                  if seconds_left is not None else
                  '<p class="hint">The lights switch off by themselves 2 minutes after the last press.</p>')
+        if flash_left is not None:
+            timer += (f'<p class="hint">The flash switches off by itself in {flash_left} s: its LEDs overheat if it '
+                      f'stays on.</p>')
         msg = f'<p class="msg good">{html.escape(message)}</p>' if message else ""
+        speed = light_test.speed_label(party.get("speed", 1))
+        if party.get("running"):
+            state = (f'<p class="msg good"><b>Party show running</b> at {speed} &mdash; '
+                     + ("it runs until you stop it." if party.get("forever") or party.get("left") is None
+                        else f'it stops by itself in {party["left"]} s.') + "</p>")
+            start_stop = '<form method="post" action="/lights/party/stop"><button class="go">Stop the party show</button></form>'
+        else:
+            state = ""
+            start_stop = '<form method="post" action="/lights/party/start"><button class="go">Start the party show</button></form>'
+        forever = party.get("forever")
+        party_html = (
+            '<h2>Party show</h2>'
+            '<p class="hint">Party mode\'s light show: the flash, the Mothbeams, everything, over and over. It also '
+            'stress-tests the lights and the power supply. ' +
+            (f'Runs {light_test.PARTY_RUN_S} s unless "Run until stopped" is on.' if not forever else "") + '</p>'
+            + state + start_stop +
+            '<div class="speed">'
+            '<form method="post" action="/lights/party/slower"><button>Slower</button></form>'
+            f'<span>Speed <b>{speed}</b></span>'
+            '<form method="post" action="/lights/party/faster"><button>Faster</button></form></div>'
+            f'<form method="post" action="/lights/party/{"forever-off" if forever else "forever-on"}">'
+            f'<button class="toggle{" on" if forever else ""}">Run until stopped: <b>{"ON" if forever else "off"}</b>'
+            f'<small>{"tap to stop by itself again" if forever else "tap to keep it going until you stop it"}</small></button></form>')
         body = (msg + '<p class="msg bad"><b>Do not look into the lights.</b> The Mothbeams (UV) are bright and the flash '
                 'is brighter: keep your eyes and skin away from them.</p>'
                 f'<div class="lights">{buttons}</div>'
-                '<form method="post" action="/lights/off"><button class="go">All off</button></form>' + timer)
-    head = '<meta http-equiv="refresh" content="15">' if seconds_left is not None else ""
+                '<form method="post" action="/lights/off"><button class="go">All off</button></form>' + timer + party_html)
+    busy = seconds_left is not None or party.get("running") or flash_left is not None
+    head = f'<meta http-equiv="refresh" content="{5 if party.get("running") else 15}">' if busy else ""
     return page("Light test", f'<h1>Light test</h1>{body}', head=head, section="test", crumbs=[("Light test", None)])
+
+
+def power_page(message="", bad=False):
+    msg = f'<p class="msg {"bad" if bad else "good"}">{html.escape(message)}</p>' if message else ""
+    return page("Restart or shut down", f"""
+<h1>Restart or shut down</h1>{msg}
+{card("/power/restart", "Restart", "Starts the box again, the way it starts after switching it on: it reads the switches and the settings again. Back in about a minute.", "power")}
+{card("/power/shutdown", "Shut down", "Turns the box off safely. Do this before unplugging it: pulling the power while it writes can ruin the SD card.", "power")}""",
+                section="power", crumbs=[("Restart or shut down", None)])
+
+
+def power_confirm_page(plan, message=""):
+    """Are you sure? plan: Power.plan(action)."""
+    action = plan["action"]
+    what = "Restart" if action == "restart" else "Shut down"
+    if not plan["ok"]:
+        body = f'<p class="msg bad">{html.escape(plan["why"])}</p>'
+    else:
+        if action == "restart":
+            lead = ("The box restarts: the web app stops for about a minute, and this page reloads by itself. Everything "
+                    "starts as after switching it on (the mode switches are read again).")
+        elif plan.get("eeprom"):
+            lead = ("A bootloader update is waiting, so the box will <b>restart</b> instead, to finish it. Shut it down "
+                    "again once it is back.")
+        else:
+            import display_render
+            when = display_render.format_when(plan["wake"]) if plan.get("wake") else None
+            lead = ("The lights go off, the screen says <b>SHUT DOWN</b>, and then it is safe to unplug. " +
+                    (f"It wakes up by itself at <b>{html.escape(when)}</b> (its clock chip's alarm), "
+                     f"or when its power is switched off and on." if when else
+                     "No wake-up is set, so it stays off until its power is switched off and on again."))
+        msg = f'<p class="msg bad">{html.escape(message)}</p>' if message else ""
+        body = (f'{msg}<p>{lead}</p><form method="post" action="/power/{action}">'
+                f'<button class="go">Yes, {what.lower()} now</button></form><p><a href="/power">Cancel</a></p>')
+    return page(what, f"<h1>{what}</h1>{body}", section="power", crumbs=[("Restart or shut down", "/power"), (what, None)])
+
+
+def power_done_page(action, message):
+    if action == "restart" or message.startswith("A bootloader update"):
+        head = '<meta http-equiv="refresh" content="90;url=/">'
+        body = (f'<p class="msg good">{html.escape(message)}</p><p>The box is restarting. This page tries the home page '
+                f'again in 90 seconds; if your phone left the box\'s wifi meanwhile, join it again.</p>')
+    else:
+        head = ""
+        body = (f'<p class="msg good">{html.escape(message)}</p><p>In a few seconds the lights go off and the screen '
+                f'says <b>SHUT DOWN</b>. Then it is safe to unplug the box.</p>')
+    return page("Restart or shut down", f"<h1>{'Restarting' if 'restart' in action else 'Shutting down'}</h1>{body}", head=head,
+                section="power", crumbs=[("Restart or shut down", None)])
 
 
 def clock_page(box_s, box_zone, lost, ntp, mode, message="", bad=False, zone_note=""):
@@ -830,7 +990,8 @@ def session_cookie(token):
 
 def safe_next(path):
     """Only ever send people back to one of our own pages."""
-    if path in PAGES or path in ("/", "/pin", "/status", "/testphoto", "/lights", "/clock"):
+    if path in PAGES or path in ("/", "/pin", "/status", "/testphoto", "/lights", "/clock", "/power",
+                                 "/power/restart", "/power/shutdown"):
         return path
     return path if path.startswith(("/photos", "/logs")) and "//" not in path and "\\" not in path and ".." not in path else "/"
 
@@ -863,7 +1024,7 @@ def browser_of(user_agent):
     return (ua[:25] or "no-UA").replace(" ", "_")
 
 
-def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=None, set_clock=None):
+def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=None, set_clock=None, power=None):
     logs = logs or log_browser.Logs(log_browser.LOG_DIR)
     testphoto = testphoto or take_test_photo.TestPhoto(camera_csv=store.path("camera_settings.csv"))
     photos = photos or photo_browser.Photos(PHOTO_ROOTS, os.path.join(store.state, "thumbs"))
@@ -872,6 +1033,14 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
         busy=lambda: testphoto.status()["state"] == "running" or take_test_photo._default_running())
     _box_name_source[0] = lambda: _box_name(store)
     set_clock = set_clock or clock_sync.set_clock
+
+    def _power_busy():
+        if testphoto.status()["state"] == "running":
+            return "A test photo is being taken: wait for it to finish, then try again."
+        if take_test_photo._default_running():
+            return "A photo is being taken right now: wait a minute, then try again."
+        return ""
+    power = power or power_mod.Power(busy=_power_busy, before=lighttest.all_off)
     class Handler(BaseHTTPRequestHandler):
         server_version = "Mothbox"
 
@@ -1006,15 +1175,36 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
                 item = photos.find(night, os.path.basename(p))
                 if item:
                     found.append((night, item))
-            available, why = testphoto.availability()
-            # Waiting out photo_interval: the page reloads itself when the camera is ready again.
-            wait = testphoto.wait_s() if not available and testphoto.allowed()[0] else 0
-            self._html(200, testphoto_page(st, found, available, why, testphoto.will_recalibrate(), wait))
+            available, why = testphoto.availability("flash")          # Debug mode at all (no photo_interval)
+            if available and lighttest.party_running():
+                available, why = False, "The light test's party show is running: stop it on the Light test page first."
+            disabled = {}
+            wait = testphoto.wait_s() if available else 0
+            if wait:
+                # Only the default (TakePhoto) keeps to photo_interval; the page reloads when it can run again.
+                disabled["normal"] = f"Possible again in {wait} s: the box takes at most one photo every photo_interval minutes."
+            if not testphoto.pgs_possible():
+                disabled["pgs"] = "Mothbox Pro only: a DIY's flash is a relay, too slow for a pseudo-global flash."
+            self._html(200, testphoto_page(st, found, available, why, testphoto.will_recalibrate(), wait,
+                                           disabled=disabled))
 
         def _lights(self, pin_on):
             available, why = lighttest.availability()
             lights = lighttest.lights() if available else []
-            self._html(200, lights_page(lights, available, why, lighttest.seconds_left()))
+            party = dict(running=lighttest.party_running(), speed=lighttest.speed, forever=lighttest.forever,
+                         left=lighttest.party_seconds_left())
+            self._html(200, lights_page(lights, available, why, lighttest.seconds_left(), party=party,
+                                        flash_left=lighttest.flash_seconds_left()))
+
+        def _power(self, pin_on):
+            self._html(200, power_page())
+
+        def _power_route(self, path):
+            """GET /power/restart or /power/shutdown: are you sure?"""
+            action = path[len("/power/"):]
+            if action not in power_mod.ACTIONS:
+                return self._send(404, "Not found")
+            self._html(200, power_confirm_page(power.plan(action)))
 
         def _status_json(self, pin_on):
             self._send(200, json.dumps(self._gather(), indent=1), "application/json; charset=utf-8")
@@ -1042,7 +1232,7 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
                     nxt = safe_next(unquote((parse_qs(query).get("next") or ["/"])[0]))
                     return self._html(200, login_page(nxt))
                 if not self._authed():
-                    if path in PAGES or path in ROUTES and path != "/status.json" or path.startswith(("/photos", "/logs")):
+                    if path in PAGES or path in ROUTES and path != "/status.json" or path.startswith(("/photos", "/logs", "/power")):
                         return self._redirect("/login?next=" + quote(path if path != "/index.html" else "/"))
                     return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
                 route = ROUTES.get(path)
@@ -1052,6 +1242,8 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
                     pass
                 elif path.startswith("/logs") and self._log_route(path, query) is not False:
                     pass
+                elif path.startswith("/power/"):
+                    self._power_route(path)
                 elif path in PAGES:
                     fname, ctype = PAGES[path]
                     self._send(200, store.read(fname), ctype)
@@ -1074,21 +1266,48 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
                 except OSError as e:
                     return self._send(500, f"Cannot read the settings file: {e}")
                 key = unquote(path[len("/lights/"):])
+                party = {"party/start": lighttest.party_start, "party/stop": lighttest.party_stop,
+                         "party/faster": lambda: lighttest.party_speed(+1), "party/slower": lambda: lighttest.party_speed(-1),
+                         "party/forever-on": lambda: lighttest.party_forever(True),
+                         "party/forever-off": lambda: lighttest.party_forever(False)}
                 try:
-                    ok, msg = lighttest.all_off() if key == "off" else lighttest.toggle(key)
+                    if key == "off":
+                        ok, msg = lighttest.all_off()
+                    elif key in party:
+                        ok, msg = party[key]()
+                    else:
+                        ok, msg = lighttest.toggle(key)
                 except Exception as e:
                     ok, msg = False, f"could not switch the light: {e}"
                 print(f"[web_config] light test: {msg}", flush=True)
                 return self._redirect("/lights")
-            if path not in ("/login", "/logout", "/pin", "/testphoto", "/clock"):
-                return self._send(404, "Not found")
-            if path == "/testphoto":                      # the button: no form fields, but the same sign-in as everything else
+            if path.startswith("/power/"):                # Restart / Shut down, after the confirm page
                 try:
                     if not self._authed():
                         return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
                 except OSError as e:
                     return self._send(500, f"Cannot read the settings file: {e}")
-                ok, msg = testphoto.start()
+                action = path[len("/power/"):]
+                if action not in power_mod.ACTIONS:
+                    return self._send(404, "Not found")
+                ok, msg = power.start(action)
+                print(f"[web_config] power: {action}: {msg}", flush=True)
+                if not ok:
+                    return self._html(409, power_confirm_page(power.plan(action), msg))
+                return self._html(200, power_done_page(action, msg))
+            if path not in ("/login", "/logout", "/pin", "/testphoto", "/clock"):
+                return self._send(404, "Not found")
+            if path == "/testphoto":                      # the button: which type, same sign-in as everything else
+                try:
+                    if not self._authed():
+                        return self._send(401, "PIN required. Open the Mothbox home page and sign in.")
+                except OSError as e:
+                    return self._send(500, f"Cannot read the settings file: {e}")
+                form = self._form() or {}
+                if lighttest.party_running():
+                    ok, msg = False, "the party show is running"
+                else:
+                    ok, msg = testphoto.start(form.get("kind", "normal"))
                 print(f"[web_config] test photo: {msg}", flush=True)
                 return self._redirect("/testphoto")
             form = self._form()
@@ -1176,7 +1395,7 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
 
     ROUTES = {"/": Handler._home, "/index.html": Handler._home, "/pin": Handler._pin,
               "/status": Handler._status, "/status.json": Handler._status_json, "/testphoto": Handler._testphoto,
-              "/lights": Handler._lights, "/clock": Handler._clock}
+              "/lights": Handler._lights, "/clock": Handler._clock, "/power": Handler._power}
     return Handler
 
 
@@ -1199,8 +1418,10 @@ def _box_name(store):
         return ""
 
 
-def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None, testphoto=None, lighttest=None, set_clock=None):
-    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs, testphoto, lighttest, set_clock))
+def make_server(store, port, host="0.0.0.0", auth=None, photos=None, logs=None, testphoto=None, lighttest=None,
+                set_clock=None, power=None):
+    return ThreadingHTTPServer((host, port), make_handler(store, auth or Auth(store), photos, logs, testphoto, lighttest,
+                                                          set_clock, power))
 
 
 def main():
