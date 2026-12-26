@@ -71,7 +71,7 @@ debug[0] = True
 diy = FakeBoard(keys=(("A", "Attract A"), ("B", "Attract B"), ("FLASH", "Photo flash")))
 check("a DIY shows its own three lights", [k for k, _l, _on in lt.LightTest(hw=diy, allowed=lambda: (True, "")).lights()], ["A", "B", "FLASH"])
 
-# --- the party show (Party mode's, at a chosen speed, for a while or until stopped)
+# --- Party Mode (the box's Party mode light show, at a chosen speed, for a while or until stopped)
 class PartyBoard(FakeBoard):
     PARTY_STEP_S = 0.2
     def party(self, step_s, stop, sleep=time.sleep):

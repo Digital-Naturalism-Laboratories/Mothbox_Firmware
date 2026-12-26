@@ -38,7 +38,7 @@ def _t(y, mo, d, h, mi):
 
 
 BASE = dict(
-    name="nastyMara", mode="ACTIVE", hw="pro", version="6.2.1",
+    name="nastyMara", mode="ACTIVE", hw="pro", version="6.2.2",
     battery_pct=36, next_wake=_t(2026, 10, 21, 8, 58), updated=_t(2026, 10, 20, 11, 0),
     phase="active", session_end=_t(2026, 10, 20, 12, 0), next_start=0,
     utc_offset="-5.0", sd_free_gb=105, sd_total_gb=114, sd_photos=238, usb=[],
@@ -97,7 +97,7 @@ NETWORK_SCENARIOS = [
     ("11f_debug_waiting", {}, dict(state="waiting", hotspot="mothbox-nastyMara")),
 ]
 OTHER_SCREENS = [
-    ("09_boot_logo", lambda r: r.render_logo("pro", "6.2.1")),
+    ("09_boot_logo", lambda r: r.render_logo("pro", "6.2.2")),
     ("10_first_boot_wait", lambda r: r.render_wait()),
     ("12_shutdown_notice", lambda r: r.render_message("SHUT DOWN", ["Safe to unplug.", "Wakes up by itself", "at 21 Dec 19:00."])),
     ("12b_shutdown_no_wake", lambda r: r.render_message("SHUT DOWN", ["Safe to unplug.", "Switch the power off and on", "to start it again."])),

@@ -204,7 +204,7 @@ except ValueError:
     bad = True
 check("a Pro light name on a DIY is refused, not guessed", bad)
 
-# --------------------------------------------- the party show (Party.py and the web light test) --
+# --------------------------------------------- Party Mode (Party.py and the web light test) --
 hw, gpio, runs = pro_hw({})
 seen = []
 for name in ("flash_on", "all_lights_off", "attract_on", "all_lights_on"):

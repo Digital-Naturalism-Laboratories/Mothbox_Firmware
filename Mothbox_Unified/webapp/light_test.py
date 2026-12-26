@@ -6,7 +6,7 @@ Party mode light show, Debug mode only.
 Pro: Attract A1, A2, A3, External attractor, Photo flash. DIY: Attract A, Attract B, Photo flash.
 (The list and the pins are mothbox_hw.test_lights() / light_set(), so the board decides.)
 
-The party show is Party mode's own (mothbox_hw.party): flash, off, Mothbeams, everything, off, over and
+Party Mode is the same light show the box runs in Party mode (mothbox_hw.party): flash, off, Mothbeams, everything, off, over and
 over. Switching every light and the 12 V rail that often is also a stress test of the lights and the power
 supply. It runs PARTY_RUN_S by default, or until stopped ("run until stopped"), at a speed from a quarter
 to four times Party mode's (PARTY_SPEEDS).
@@ -15,9 +15,9 @@ Safety:
   * Debug mode only (as the Test photo): cron is off, so nothing else is switching the lights.
   * Refused while a photo is being taken (TakePhoto.py running, or the web app's Test photo).
   * Everything goes off by itself AUTO_OFF_S after the last press: a phone that wandered off,
-    or a page left open, never leaves the UV burning (the party show has its own run time).
+    or a page left open, never leaves the UV burning (Party Mode has its own run time).
   * The flash on its own goes off after FLASH_MAX_ON_S: its LEDs overheat if left on for about a
-    minute (TakePhoto.py arms a 45 s flash watchdog for the same reason). In the party show it is
+    minute (TakePhoto.py arms a 45 s flash watchdog for the same reason). In Party Mode it is
     only ever on for one step at a time.
   * The state shown is read back from the pins (pinctrl), not remembered, so the page is right
     even if something else switched a light.
@@ -110,7 +110,7 @@ class LightTest:
 
     # ---- one light at a time
     def toggle(self, key):
-        """Switch one light the other way (stopping the party show first). (ok, message)."""
+        """Switch one light the other way (stopping Party Mode first). (ok, message)."""
         ok, msg = self.availability()
         if not ok:
             return False, msg
@@ -141,7 +141,7 @@ class LightTest:
     def flash_seconds_left(self):
         return None if self.flash_off_at is None else max(0, int(self.flash_off_at - self.clock() + 0.999))
 
-    # ---- the party show
+    # ---- Party Mode
     def party_running(self):
         return self._party is not None and self._party.is_alive()
 
@@ -157,13 +157,13 @@ class LightTest:
             self.party_until = None if self.forever else self.clock() + self.party_run_s
             self._party = threading.Thread(target=self._run_party, args=(self._party_stop,), daemon=True)
             self._party.start()
-        return True, f"Party show on at {speed_label(self.speed)}."
+        return True, f"Party Mode on at {speed_label(self.speed)}."
 
     def party_stop(self):
         with self._lock:
             was = self.party_running()
             self._stop_party()
-        return True, "Party show stopped." if was else "The party show was not running."
+        return True, "Party Mode stopped." if was else "Party Mode was not running."
 
     def party_speed(self, direction):
         """One step faster (+1) or slower (-1). Takes effect at once, also while the show runs."""
@@ -196,7 +196,7 @@ class LightTest:
         try:
             self.hw.party(step_s=self.step_s, stop=should_stop)
         except Exception as e:
-            print(f"[light_test] party show stopped by an error: {e}", flush=True)
+            print(f"[light_test] Party Mode stopped by an error: {e}", flush=True)
             try:
                 self.hw.all_lights_off()
             except Exception:

@@ -517,15 +517,16 @@ def home_page(name="", pin_on=False, box_s=None, clock_lost=False):
     return page("Mothbox", f"""
 <h1>Mothbox {html.escape(name)}</h1>
 {clock_banner(time.time() if box_s is None else box_s, clock_lost)}{CLOCK_CHECK_JS}
-<h2>Set up</h2>
-{card("/mothbox_settings_editor.html", "Mothbox settings", "Name, schedule, time zone, power, wifi, cloud upload", "settings")}
+<h2>Basic Setup</h2>
+{card("/mothbox_settings_editor.html", "Mothbox settings", "Time and place, schedule, name, wifi, power, cloud upload", "settings")}
+{card("/clock", "Clock", "The box's time next to this phone's; set it from this phone", "clock")}
+<h2>Advanced Setup</h2>
 {card("/camera_settings_editor.html", "Camera settings", "Focus, exposure, calibration, image format", "settings")}
 <h2>Check</h2>
-{card("/status", "Status", "What the box is doing: mode, schedule, battery, storage, alerts", "status")}
+{card("/lights", "Light test", "Each light on and off by itself, or Party Mode (Debug mode)", "test")}
 {card("/testphoto", "Take a test photo", "One photo now, or the calibration, a photo without the flash... (Debug mode)", "test")}
-{card("/lights", "Light test", "Each light on and off by itself, or the party show (Debug mode)", "test")}
-{card("/clock", "Clock", "The box's time next to this phone's; set it from this phone", "clock")}
-<h2>Look back</h2>
+{card("/status", "Status", "What the box is doing: mode, schedule, battery, storage, alerts", "status")}
+<h2>See Activity</h2>
 {card("/photos", "Photos", "Browse the nights, see and download photos", "photos")}
 {card("/logs", "Logs", "Read or download the box's log files", "logs")}
 <h2>The box</h2>
@@ -725,7 +726,7 @@ def testphoto_page(st, found, available, why, recalibrates=True, wait_s=0, kinds
 def lights_page(lights, available, why, seconds_left=None, message="", party=None, flash_left=None):
     """
     The Light test: one big button per light, lit when the light is on (a form POST each, so no JavaScript);
-    'All off'; and the party show with its speed and 'run until stopped'.
+    'All off'; and Party Mode with its speed and 'run until stopped'.
     party: dict(running, speed, forever, left) from LightTest.
     """
     import light_test
@@ -747,17 +748,17 @@ def lights_page(lights, available, why, seconds_left=None, message="", party=Non
         msg = f'<p class="msg good">{html.escape(message)}</p>' if message else ""
         speed = light_test.speed_label(party.get("speed", 1))
         if party.get("running"):
-            state = (f'<p class="msg good"><b>Party show running</b> at {speed} &mdash; '
+            state = (f'<p class="msg good"><b>Party Mode running</b> at {speed} &mdash; '
                      + ("it runs until you stop it." if party.get("forever") or party.get("left") is None
                         else f'it stops by itself in {party["left"]} s.') + "</p>")
-            start_stop = '<form method="post" action="/lights/party/stop"><button class="go">Stop the party show</button></form>'
+            start_stop = '<form method="post" action="/lights/party/stop"><button class="go">Stop Party Mode</button></form>'
         else:
             state = ""
-            start_stop = '<form method="post" action="/lights/party/start"><button class="go">Start the party show</button></form>'
+            start_stop = '<form method="post" action="/lights/party/start"><button class="go">Start Party Mode</button></form>'
         forever = party.get("forever")
         party_html = (
-            '<h2>Party show</h2>'
-            '<p class="hint">Party mode\'s light show: the flash, the Mothbeams, everything, over and over. It also '
+            '<h2>Party Mode</h2>'
+            '<p class="hint">The same light show the box runs in Party mode: the flash, the Mothbeams, everything, over and over. It also '
             'stress-tests the lights and the power supply. ' +
             (f'Runs {light_test.PARTY_RUN_S} s unless "Run until stopped" is on.' if not forever else "") + '</p>'
             + state + start_stop +
@@ -1177,7 +1178,7 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
                     found.append((night, item))
             available, why = testphoto.availability("flash")          # Debug mode at all (no photo_interval)
             if available and lighttest.party_running():
-                available, why = False, "The light test's party show is running: stop it on the Light test page first."
+                available, why = False, "The light test's Party Mode is running: stop it on the Light test page first."
             disabled = {}
             wait = testphoto.wait_s() if available else 0
             if wait:
@@ -1305,7 +1306,7 @@ def make_handler(store, auth, photos=None, logs=None, testphoto=None, lighttest=
                     return self._send(500, f"Cannot read the settings file: {e}")
                 form = self._form() or {}
                 if lighttest.party_running():
-                    ok, msg = False, "the party show is running"
+                    ok, msg = False, "Party Mode is running"
                 else:
                     ok, msg = testphoto.start(form.get("kind", "normal"))
                 print(f"[web_config] test photo: {msg}", flush=True)

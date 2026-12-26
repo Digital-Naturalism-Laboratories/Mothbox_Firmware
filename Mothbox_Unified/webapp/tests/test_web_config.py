@@ -222,7 +222,7 @@ c, h = req("GET", "/photos/" + NIGHT)
 check("every page has the header bar with the moth and the box name", ('class="bar"' in h, "/static/moth.png" in h, "TestMoth" in h), (True, True, True))
 check("breadcrumbs: Home > Photos > the night", ('href="/">Home</a>' in h, 'href="/photos">Photos</a>' in h, f"<b>{NIGHT}</b>" in h), (True, True, True))
 check("the photos pages have their own colour", wc.SECTIONS["photos"][2] in h and wc.SECTIONS["status"][2] not in h.split("<style>")[0], True)
-check("the home page groups its cards", all(g in req("GET", "/")[1] for g in ("Set up", "Check", "Look back")), True)
+check("the home page groups its cards", all(g in req("GET", "/")[1] for g in ("Basic Setup", "Advanced Setup", "Check", "See Activity")), True)
 for icon in ("/static/moth.png", "/static/icon-192.png", "/static/icon-512.png", "/apple-touch-icon.png"):
     c, body, hd = rawget(icon)
     check(f"icon {icon} is a PNG", (c, hd["content-type"], body[:4]), (200, "image/png", b"\x89PNG"))
@@ -237,7 +237,7 @@ check("home links to the light test", "/lights" in req("GET", "/")[1], True)
 c, h = req("GET", "/lights")
 light_forms = [x.split('"')[0] for x in h.split('action="/lights/')[1:]]
 check("light page has one button per light, all off", (c, len([f for f in light_forms if not f.startswith("party") and f != "off"]), "Attract A1" in h, "Photo flash" in h, 'class="uv on"' in h), (200, 5, True, True, False))
-check("..and the party show's controls", sorted(f for f in light_forms if f.startswith("party")),
+check("..and Party Mode's controls", sorted(f for f in light_forms if f.startswith("party")),
       ["party/faster", "party/forever-on", "party/slower", "party/start"])
 check("GET never switches anything", board.on, set())
 code, _, hd = rawpost("/lights/A2")
@@ -308,15 +308,15 @@ cam._job = dict(state="failed", kind="pgs", started=time.time(), finished=time.t
 check("a failed type says which one", "Pseudo-global shutter photo</b>: No pseudo-global photo" in req("GET", "/testphoto")[1], True)
 cam._job = None
 
-# --- the party show
+# --- Party Mode
 c, body, hd = rawpost("/lights/party/start")
 time.sleep(0.15)
 c, h = req("GET", "/lights")
-check("the party show starts, the page says so and refreshes", (lights_test.party_running(), "Party show running" in h, 'content="5"' in h), (True, True, True))
+check("Party Mode starts, the page says so and refreshes", (lights_test.party_running(), "Party Mode running" in h, 'content="5"' in h), (True, True, True))
 check("..its lights really cycle", board.party_steps > 2, True)
 check("..and stops by itself after a while (it is not set to run until stopped)", "stops by itself in" in h, True)
 c, h = req("GET", "/testphoto")
-check("no test photo while the party show runs", ("party show is running" in h, 'name="kind"' in h), (True, False))
+check("no test photo while Party Mode runs", ("Party Mode is running" in h, 'name="kind"' in h), (True, False))
 rawpost("/lights/party/faster"); rawpost("/lights/party/faster")
 check("faster, twice", lights_test.speed, 4)
 rawpost("/lights/party/faster")

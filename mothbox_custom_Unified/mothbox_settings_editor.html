@@ -281,48 +281,113 @@
   <div id="form" hidden>
 
     <section>
-      <h2>Identity</h2>
-      <p class="sechint">Which Mothbox this is, and what it calls itself in its data folders.</p>
+      <h2>Time &amp; place</h2>
+      <p class="sechint">The timezone must be one of the official names in <code>timezone_list.txt</code>.</p>
 
-      <div class="field" id="wrap-hardware">
-        <label class="lbl" for="f-hardware">Mothbox hardware</label>
-        <select id="f-hardware" data-key="hardware">
-          <option value="auto">Auto-detect (recommended)</option>
-          <option value="pro">Mothbox Pro (custom PCB)</option>
-          <option value="diy">Mothbox DIY (relay HAT)</option>
-        </select>
-        <p class="hint">The firmware works out which box it is running on at every boot by looking for the Pro PCB&rsquo;s switch chips. Only force this if a box is misidentified.</p>
-        <div class="fielderr" id="e-hardware"></div>
+      <div class="field">
+        <label class="lbl" for="f-timezone">Timezone</label>
+        <div class="row">
+          <input type="text" id="f-timezone" data-key="timezone" list="tzlist" autocomplete="off" spellcheck="false" placeholder="e.g. America/Panama">
+          <button id="btn-tz-detect" type="button">Use this computer&rsquo;s timezone</button>
+        </div>
+        <datalist id="tzlist"></datalist>
+        <p class="hint" id="tzinfo"></p>
+        <div class="fielderr" id="e-timezone"></div>
       </div>
 
       <div class="field">
-        <label class="lbl" for="f-gps">GPS module installed</label>
-        <div class="seg" id="f-gps" data-key="gps"></div>
-        <p class="hint">Only turn this on if you have added a GPS module. The box then reads it at every boot for its location (written into each photo) and the time. Off skips GPS entirely and saves about 10 seconds every boot.</p>
+        <label class="lbl">Set the clock automatically (Should only need to set the clock once)</label>
+        <div class="seg" id="f-autoSystemTime" data-key="autoSystemTime"></div>
+        <p class="hint">Leave this on unless the Mothbox has no way to learn the time (no GPS, no network).</p>
       </div>
 
-      <div class="field" id="wrap-rtc_battery">
-        <label class="lbl" for="f-rtc_battery">Clock battery (coin cell)</label>
-        <select id="f-rtc_battery" data-key="rtc_battery">
-          <option value="" disabled>Choose the coin cell fitted to this box</option>
-          <option value="rechargeable">Rechargeable (ML2020 / ML2032, the official Pi battery) &mdash; charged</option>
-          <option value="regular">Regular, non-rechargeable (CR2032) &mdash; never charged</option>
-        </select>
-        <p class="hint">The coin cell keeps the clock, and so every scheduled wake-up, running while the main battery is unplugged. A rechargeable cell must be charged or it slowly runs down; a regular cell must <b>never</b> be charged (it can swell or leak). Pick the one actually in the box. The display warns if the cell is low, missing, or the clock lost power.</p>
-        <div class="fielderr" id="e-rtc_battery"></div>
+      <div class="field" id="wrap-manualTime">
+        <label class="lbl" for="f-manualTime">Manual clock time</label>
+        <div class="row">
+          <input type="text" id="f-manualTime" data-key="manualTime" placeholder="YYYY-MM-DD HH:MM:SS" autocomplete="off" spellcheck="false">
+          <button id="btn-now" type="button">Use Right Now Plus 2 Minutes</button>
+        </div>
+        <p class="hint">Applied <strong>once</strong>, then automatic time setting turns itself back on. Format: <code>YYYY-MM-DD HH:MM:SS</code>. The two extra minutes give you time to save this file and get the card into the Mothbox before that moment arrives.</p>
+        <div class="fielderr" id="e-manualTime"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Schedule</h2>
+      <p class="sechint">The Mothbox wakes on every selected day, at every selected hour, at the chosen minute.</p>
+
+      <div class="twocol">
+      <div>
+
+      <div class="field">
+        <label class="lbl">Days of the week</label>
+        <div class="days" id="f-weekday"></div>
+        <div class="row" style="margin-top:.5rem">
+          <button type="button" data-days="all">All days</button>
+          <button type="button" data-days="none">None</button>
+          <button type="button" data-days="weekdays">Mon&ndash;Fri</button>
+        </div>
+        <div class="fielderr" id="e-weekday"></div>
       </div>
 
       <div class="field">
-        <label class="lbl" for="f-autoname">Auto-generate name</label>
-        <div class="seg" id="f-autoname" data-key="autoname"></div>
-        <p class="hint">On: the Mothbox invents a unique name for itself. Off: it uses the name below.</p>
+        <label class="lbl">Wake-up hours <span class="badge">24-hour clock</span></label>
+        <div class="hours" id="f-hour"></div>
+        <div class="row" style="margin-top:.5rem">
+          <button type="button" data-hours="none">Clear</button>
+          <button type="button" data-hours="night">Dusk to dawn (18&ndash;05)</button>
+          <button type="button" data-hours="every2">Every 2 hours</button>
+          <button type="button" data-hours="all">Every hour</button>
+        </div>
+        <div class="fielderr" id="e-hour"></div>
       </div>
 
       <div class="field">
-        <label class="lbl" for="f-name">Mothbox name</label>
-        <input type="text" id="f-name" data-key="name" autocomplete="off" spellcheck="false">
-        <p class="hint">Letters, numbers, hyphens and underscores only &mdash; it becomes part of folder names.</p>
-        <div class="fielderr" id="e-name"></div>
+        <label class="lbl" for="f-minute">Minute past the hour</label>
+        <input type="number" id="f-minute" data-key="minute" min="0" max="59" step="1">
+        <p class="hint">A capture window that starts at hour <em>H</em> starts at <em>H</em>:<span id="minecho">00</span>.</p>
+        <div class="fielderr" id="e-minute"></div>
+        <details id="multimin">
+          <summary>Advanced: several minutes per hour</summary>
+          <p class="hint" style="margin-top:.5rem">Every minute here is combined with <em>every</em> hour above &mdash; minutes <code>0;30</code> with hours <code>19;21</code> gives four capture windows: 19:00, 19:30, 21:00, 21:30.</p>
+          <input type="text" id="f-minute-multi" placeholder="0;30" autocomplete="off" spellcheck="false">
+          <div class="fielderr" id="e-minute-multi"></div>
+        </details>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="f-runtime">Capture window length (minutes)</label>
+        <input type="number" id="f-runtime" data-key="runtime" min="1" max="1440" step="1">
+        <p class="hint">How long each capture window lasts: the lights and camera run this long each time. Capture windows that touch or overlap the next one (less than 5 minutes apart) simply run as one long capture window.</p>
+        <div class="fielderr" id="e-runtime"></div>
+      </div>
+
+      <div class="field" id="wrap-photo_interval">
+        <label class="lbl" for="f-photo_interval">Minutes between photos</label>
+        <input type="number" id="f-photo_interval" data-key="photo_interval" min="1" max="1440" step="1">
+        <div class="fielderr" id="e-photo_interval"></div>
+      </div>
+
+      <div class="field" id="wrap-backup_interval">
+        <label class="lbl" for="f-backup_interval">Minutes between backups</label>
+        <input type="number" id="f-backup_interval" data-key="backup_interval" min="1" max="999" step="1">
+        <p class="hint">How often new photos are copied to the USB drive during a capture window. A final backup always runs at the end of every capture window, so a longer gap just saves a little power.</p>
+        <div class="fielderr" id="e-backup_interval"></div>
+      </div>
+
+      </div>
+      <div class="outcome">
+
+      <div class="field">
+        <label class="lbl">What this schedule does</label>
+        <div class="timeline" id="timeline"></div>
+        <div class="stats" id="schedstats"></div>
+        <p class="hint" id="statnote"></p>
+        <div id="schedwarn"></div>
+        <div class="chips" id="wakechips"></div>
+      </div>
+
+      </div>
       </div>
     </section>
 
@@ -436,127 +501,6 @@
     </section>
 
     <section>
-      <h2>Time &amp; place</h2>
-      <p class="sechint">The timezone must be one of the official names in <code>timezone_list.txt</code>.</p>
-
-      <div class="field">
-        <label class="lbl" for="f-timezone">Timezone</label>
-        <div class="row">
-          <input type="text" id="f-timezone" data-key="timezone" list="tzlist" autocomplete="off" spellcheck="false" placeholder="e.g. America/Panama">
-          <button id="btn-tz-detect" type="button">Use this computer&rsquo;s timezone</button>
-        </div>
-        <datalist id="tzlist"></datalist>
-        <p class="hint" id="tzinfo"></p>
-        <div class="fielderr" id="e-timezone"></div>
-      </div>
-
-      <div class="field">
-        <label class="lbl">Set the clock automatically (Should only need to set the clock once)</label>
-        <div class="seg" id="f-autoSystemTime" data-key="autoSystemTime"></div>
-        <p class="hint">Leave this on unless the Mothbox has no way to learn the time (no GPS, no network).</p>
-      </div>
-
-      <div class="field" id="wrap-manualTime">
-        <label class="lbl" for="f-manualTime">Manual clock time</label>
-        <div class="row">
-          <input type="text" id="f-manualTime" data-key="manualTime" placeholder="YYYY-MM-DD HH:MM:SS" autocomplete="off" spellcheck="false">
-          <button id="btn-now" type="button">Use Right Now Plus 2 Minutes</button>
-        </div>
-        <p class="hint">Applied <strong>once</strong>, then automatic time setting turns itself back on. Format: <code>YYYY-MM-DD HH:MM:SS</code>. The two extra minutes give you time to save this file and get the card into the Mothbox before that moment arrives.</p>
-        <div class="fielderr" id="e-manualTime"></div>
-      </div>
-    </section>
-
-    <section>
-      <h2>Schedule</h2>
-      <p class="sechint">The Mothbox wakes on every selected day, at every selected hour, at the chosen minute.</p>
-
-      <div class="twocol">
-      <div>
-
-      <div class="field">
-        <label class="lbl">Days of the week</label>
-        <div class="days" id="f-weekday"></div>
-        <div class="row" style="margin-top:.5rem">
-          <button type="button" data-days="all">All days</button>
-          <button type="button" data-days="none">None</button>
-          <button type="button" data-days="weekdays">Mon&ndash;Fri</button>
-        </div>
-        <div class="fielderr" id="e-weekday"></div>
-      </div>
-
-      <div class="field">
-        <label class="lbl">Wake-up hours <span class="badge">24-hour clock</span></label>
-        <div class="hours" id="f-hour"></div>
-        <div class="row" style="margin-top:.5rem">
-          <button type="button" data-hours="none">Clear</button>
-          <button type="button" data-hours="night">Dusk to dawn (18&ndash;05)</button>
-          <button type="button" data-hours="every2">Every 2 hours</button>
-          <button type="button" data-hours="all">Every hour</button>
-        </div>
-        <div class="fielderr" id="e-hour"></div>
-      </div>
-
-      <div class="field">
-        <label class="lbl" for="f-minute">Minute past the hour</label>
-        <input type="number" id="f-minute" data-key="minute" min="0" max="59" step="1">
-        <p class="hint">A capture window that starts at hour <em>H</em> starts at <em>H</em>:<span id="minecho">00</span>.</p>
-        <div class="fielderr" id="e-minute"></div>
-        <details id="multimin">
-          <summary>Advanced: several minutes per hour</summary>
-          <p class="hint" style="margin-top:.5rem">Every minute here is combined with <em>every</em> hour above &mdash; minutes <code>0;30</code> with hours <code>19;21</code> gives four capture windows: 19:00, 19:30, 21:00, 21:30.</p>
-          <input type="text" id="f-minute-multi" placeholder="0;30" autocomplete="off" spellcheck="false">
-          <div class="fielderr" id="e-minute-multi"></div>
-        </details>
-      </div>
-
-      <div class="field">
-        <label class="lbl" for="f-runtime">Capture window length (minutes)</label>
-        <input type="number" id="f-runtime" data-key="runtime" min="1" max="1440" step="1">
-        <p class="hint">How long each capture window lasts: the lights and camera run this long each time. Capture windows that touch or overlap the next one (less than 5 minutes apart) simply run as one long capture window.</p>
-        <div class="fielderr" id="e-runtime"></div>
-      </div>
-
-      <div class="field" id="wrap-photo_interval">
-        <label class="lbl" for="f-photo_interval">Minutes between photos</label>
-        <input type="number" id="f-photo_interval" data-key="photo_interval" min="1" max="1440" step="1">
-        <div class="fielderr" id="e-photo_interval"></div>
-      </div>
-
-      <div class="field" id="wrap-backup_interval">
-        <label class="lbl" for="f-backup_interval">Minutes between backups</label>
-        <input type="number" id="f-backup_interval" data-key="backup_interval" min="1" max="999" step="1">
-        <p class="hint">How often new photos are copied to the USB drive during a capture window. A final backup always runs at the end of every capture window, so a longer gap just saves a little power.</p>
-        <div class="fielderr" id="e-backup_interval"></div>
-      </div>
-
-      </div>
-      <div class="outcome">
-
-      <div class="field">
-        <label class="lbl">What this schedule does</label>
-        <div class="timeline" id="timeline"></div>
-        <div class="stats" id="schedstats"></div>
-        <p class="hint" id="statnote"></p>
-        <div id="schedwarn"></div>
-        <div class="chips" id="wakechips"></div>
-      </div>
-
-      </div>
-      </div>
-    </section>
-
-    <section>
-      <h2>HI POWER</h2>
-      <p class="sechint">HI POWER keeps WiFi on and never sleeps between capture windows; lights and photos still follow the schedule. It is the mode cloud uploads run in.</p>
-      <div class="field">
-        <label class="lbl" for="f-hi_power_always">HI POWER always on</label>
-        <div class="seg" id="f-hi_power_always" data-key="hi_power_always"></div>
-        <p class="hint">On: whenever the Active switch is on (and Debug is off), the box runs in HI POWER, exactly like a Mothbox Pro with its HI switch on. A Mothbox DIY has no HI switch, so this is how it gets HI POWER. <strong>The box never sleeps, so it uses much more battery</strong>; plan on mains or solar power.</p>
-      </div>
-    </section>
-
-    <section>
       <h2>WiFi</h2>
       <p class="sechint">A network for the Mothbox to join and remember. It is added at the next start-up in Debug, Party or HI POWER mode (the modes with WiFi), then these two boxes reset to the examples.</p>
 
@@ -577,17 +521,12 @@
     </section>
 
     <section>
-      <h2>Web app</h2>
-      <p class="sechint">The pages you open from a phone or laptop on the Mothbox's network: settings, status, photos, logs and tests. Read at the next start-up.</p>
+      <h2>HI POWER</h2>
+      <p class="sechint">HI POWER keeps WiFi on and never sleeps between capture windows; lights and photos still follow the schedule. It is the mode cloud uploads run in.</p>
       <div class="field">
-        <label class="lbl" for="f-WEB_CONFIG">Web app on</label>
-        <select id="f-WEB_CONFIG" data-key="WEB_CONFIG">
-          <option value="DEBUG">In Debug mode only (recommended)</option>
-          <option value="DEBUG_HIPOWER">In Debug and HI POWER</option>
-          <option value="OFF">Never</option>
-        </select>
-        <p class="hint">The web app has no password of its own (only an optional PIN) and is not encrypted. That is fine in Debug, with you standing next to the box. In HI POWER the box can sit on a network for hours, so only turn it on there if you trust everyone on that network. Party mode never runs it.</p>
-        <div class="fielderr" id="e-WEB_CONFIG"></div>
+        <label class="lbl" for="f-hi_power_always">HI POWER always on</label>
+        <div class="seg" id="f-hi_power_always" data-key="hi_power_always"></div>
+        <p class="hint">On: whenever the Active switch is on (and Debug is off), the box runs in HI POWER, exactly like a Mothbox Pro with its HI switch on. A Mothbox DIY has no HI switch, so this is how it gets HI POWER. <strong>The box never sleeps, so it uses much more battery</strong>; plan on mains or solar power.</p>
       </div>
     </section>
 
@@ -693,6 +632,66 @@
       </div>
     </section>
 
+    <section>
+      <h2>Identity</h2>
+      <p class="sechint">Which Mothbox this is, and what it calls itself in its data folders.</p>
+
+      <div class="field" id="wrap-hardware">
+        <label class="lbl" for="f-hardware">Mothbox hardware</label>
+        <select id="f-hardware" data-key="hardware">
+          <option value="auto">Auto-detect (recommended)</option>
+          <option value="pro">Mothbox Pro (custom PCB)</option>
+          <option value="diy">Mothbox DIY (relay HAT)</option>
+        </select>
+        <p class="hint">The firmware works out which box it is running on at every boot by looking for the Pro PCB&rsquo;s switch chips. Only force this if a box is misidentified.</p>
+        <div class="fielderr" id="e-hardware"></div>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="f-gps">GPS module installed</label>
+        <div class="seg" id="f-gps" data-key="gps"></div>
+        <p class="hint">Only turn this on if you have added a GPS module. The box then reads it at every boot for its location (written into each photo) and the time. Off skips GPS entirely and saves about 10 seconds every boot.</p>
+      </div>
+
+      <div class="field" id="wrap-rtc_battery">
+        <label class="lbl" for="f-rtc_battery">Clock battery (coin cell)</label>
+        <select id="f-rtc_battery" data-key="rtc_battery">
+          <option value="" disabled>Choose the coin cell fitted to this box</option>
+          <option value="rechargeable">Rechargeable (ML2020 / ML2032, the official Pi battery) &mdash; charged</option>
+          <option value="regular">Regular, non-rechargeable (CR2032) &mdash; never charged</option>
+        </select>
+        <p class="hint">The coin cell keeps the clock, and so every scheduled wake-up, running while the main battery is unplugged. A rechargeable cell must be charged or it slowly runs down; a regular cell must <b>never</b> be charged (it can swell or leak). Pick the one actually in the box. The display warns if the cell is low, missing, or the clock lost power.</p>
+        <div class="fielderr" id="e-rtc_battery"></div>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="f-autoname">Auto-generate name</label>
+        <div class="seg" id="f-autoname" data-key="autoname"></div>
+        <p class="hint">On: the Mothbox invents a unique name for itself. Off: it uses the name below.</p>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="f-name">Mothbox name</label>
+        <input type="text" id="f-name" data-key="name" autocomplete="off" spellcheck="false">
+        <p class="hint">Letters, numbers, hyphens and underscores only &mdash; it becomes part of folder names.</p>
+        <div class="fielderr" id="e-name"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Web app</h2>
+      <p class="sechint">The pages you open from a phone or laptop on the Mothbox's network: settings, status, photos, logs and tests. Read at the next start-up.</p>
+      <div class="field">
+        <label class="lbl" for="f-WEB_CONFIG">Web app on</label>
+        <select id="f-WEB_CONFIG" data-key="WEB_CONFIG">
+          <option value="DEBUG">In Debug mode only (recommended)</option>
+          <option value="DEBUG_HIPOWER">In Debug and HI POWER</option>
+          <option value="OFF">Never</option>
+        </select>
+        <p class="hint">The web app has no password of its own (only an optional PIN) and is not encrypted. That is fine in Debug, with you standing next to the box. In HI POWER the box can sit on a network for hours, so only turn it on there if you trust everyone on that network. Party mode never runs it.</p>
+        <div class="fielderr" id="e-WEB_CONFIG"></div>
+      </div>
+    </section>
 
     <section id="sec-other" hidden>
       <h2>Other settings in this file</h2>

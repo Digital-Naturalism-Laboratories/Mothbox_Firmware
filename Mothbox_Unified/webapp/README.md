@@ -272,7 +272,7 @@ steps (the same sensor setup, calibration, flash and watchdogs, the shared `pseu
   never `photos/`, so they never end up in the data or the backups. The Photos pages list them as nights ending
   in `_tests`. `prepare_image.sh` empties `photos_test/`.
 - They don't wait for `photo_interval` (only TakePhoto keeps to it), take TakePhoto's single-instance lock, and are
-  refused while the Light test's party show runs. Single frames: no HDR.
+  refused while the Light test's Party Mode runs. Single frames: no HDR.
 
 ## Light test (Debug mode)
 
@@ -290,7 +290,7 @@ is coloured (UV purple, flash yellow). **All off** switches everything off.
 - **The flash on its own goes off after 30 s** (`light_test.FLASH_MAX_ON_S`): its LEDs overheat if left on for
   about a minute (TakePhoto arms a 45 s flash watchdog for the same reason). 6.2.0 let it stay on for 2 minutes.
 
-**Party show (6.2.1):** Party mode's own light show (`mothbox_hw.party()`, now shared with `Party.py`): the flash,
+**Party Mode (6.2.1):** the same light show the box runs in Party mode (`mothbox_hw.party()`, now shared with `Party.py`): the flash,
 off, the Mothbeams, everything, off -- over and over. Switching every light and the 12 V rail that often is also a
 stress test of the lights and the power supply. It runs 60 s, or until stopped with **Run until stopped** on, at
 0.25x to 4x Party mode's speed (**Slower** / **Faster**, which work while it runs; 1x is a step every 0.2 s, as in
@@ -341,8 +341,8 @@ streamed. A download sends exactly the size it announced, even while the log is 
 
 Every page has the same bar at the top -- the moth from the settings editors and the box's name (tap it for Home)
 -- then a breadcrumb trail (`Home > Photos > 2026-12-16`). Each part has its own colour (settings green, status
-blue, photos amber, logs grey, the tests red, PIN violet), the home page groups its cards (Set up, Check, Look
-back, Access), and the pages follow the phone's light or dark setting. The two editors show the same breadcrumb
+blue, photos amber, logs grey, the tests red, PIN violet), the home page groups its cards (Basic Setup, Advanced Setup,
+Check, See Activity, The box, Access), and the pages follow the phone's light or dark setting. The two editors show the same breadcrumb
 line, only when the box serves them (opened from the SD card they look as before).
 
 **Home screen icon:** `/manifest.webmanifest` and the icons in `static/` let a phone add the app to its home
@@ -418,7 +418,7 @@ worked and Firefox hung; whether this permission is the cause there was still be
 10. In **Debug mode** open **Take a test photo**, read the warning and press the button. The photo is taken, everything goes off again, the page shows the photo, and **Open it to see or download the full size** works. Press the button twice quickly: the second press must not start another. Right after a photo, with `photo_interval` above 1, the page must say how long to wait and reload itself when ready. Note `last_photo_time.txt` and `lastcalibration.txt` before and after: only TakePhoto's own updates (a new photo time, a new calibration time if it calibrated) may appear. In Active, HI POWER or Party the page must say it only works in Debug mode.
 10b. **Test photo types:** run **Run the camera calibration** with the target in front of the box: the page shows the focus distance and "Focused". Take a **Pseudo-global shutter photo** (Pro) and a **Regular photo** and compare; **Calibrated photo without the flash** should be much darker at night; **auto exposure and focus** should give a normally exposed view. Each lands in Photos under a night ending in `_tests`, never in the normal nights. Afterwards `aflensposition.txt`, `lastcalibration.txt` and `pgs_state.txt` must be unchanged.
 11. In **Debug mode** open **Light test**: each button switches only its own light (A1/A2/A3/EXT must light the lights marked so on the board), the lit buttons are coloured, **All off** works, and with no press for 2 minutes everything goes off by itself. The flash on its own goes off after 30 s.
-11b. **Party show:** start it: the lights cycle as in Party mode and it stops by itself after 60 s. **Faster** / **Slower** change it while it runs; with **Run until stopped** on it keeps going until **Stop**. Watch the battery voltage on the Status page meanwhile: a supply that browns out here would also brown out in the field.
+11b. **Party Mode:** start it: the lights cycle as in Party mode and it stops by itself after 60 s. **Faster** / **Slower** change it while it runs; with **Run until stopped** on it keeps going until **Stop**. Watch the battery voltage on the Status page meanwhile: a supply that browns out here would also brown out in the field.
 11c. **Restart / shut down:** Restart: the box comes back and the page reloads by itself. Shut down: the lights go off, the screen says SHUT DOWN (with the wake-up time if one is set), and the box is off. With **WEB_CONFIG** set to OFF (Mothbox settings, then restart) the web app must not start at all; with DEBUG_HIPOWER it must also run in HI POWER; it must never run in Party mode.
 12. **E-ink in Debug:** away from saved wifi, the screen shows the two QR codes. Scan **1** with the phone camera: it offers to join `mothbox-<name>`. Scan **2**: it opens the page. On a saved network the screen shows that network's name and only QR code **2**. Before an address arrives it shows "WIFI STARTING...", and it redraws by itself once the hotspot is up.
 13. In Debug, keep the phone on the hotspot for 5+ minutes near a saved network: it must not be dropped (the log says the AccessPopup rescans were paused).
