@@ -567,6 +567,79 @@ def all_lights_off():
     print("All Lights Off")
 
 
+# --------------------------------------------------- one light at a time --
+# The web app's Light test (webapp/light_test.py, Debug mode) switches each light on its own.
+# Pro channel -> the A1/A2/A3 marked on the board. NOT in number order -- checked by lighting each one on a
+# Pro (Dec 2026): CH3 (GPIO 9) = A1, CH1 (GPIO 5) = A2, CH2 (GPIO 6) = A3. CHEXT = EXT (plus the early-PCB GPIO 7 twin).
+_PRO_LIGHTS = (("A1", "Attract A1", ("CH3",)), ("A2", "Attract A2", ("CH1",)), ("A3", "Attract A3", ("CH2",)),
+               ("EXT", "External attractor", ("CHEXT", "CHEXT_PCB_BUG_PIN")), ("FLASH", "Photo flash", ("FLASH",)))
+_DIY_LIGHTS = (("A", "Attract A", ("RELAY_ATTRACT_A",)), ("B", "Attract B", ("RELAY_ATTRACT_B",)),
+               ("FLASH", "Photo flash", ("RELAY_FLASH",)))
+
+
+def test_lights():
+    """[(key, label)] of the lights this board can switch one by one."""
+    return [(k, label) for k, label, _ in (_PRO_LIGHTS if is_pro() else _DIY_LIGHTS)]
+
+
+def _light_pins(key):
+    pins, table = (PRO, _PRO_LIGHTS) if is_pro() else (DIY, _DIY_LIGHTS)
+    for k, _label, names in table:
+        if k == key:
+            return [pins[n] for n in names]
+    raise ValueError(f"no light called {key!r} on this board")
+
+
+def light_is_on(key):
+    """Is this light being driven on right now? (pinctrl, never by re-claiming the pin)"""
+    pin = _light_pins(key)[0]
+    return _driven(pin, high=is_pro())                    # Pro MOSFETs: HIGH = on; DIY relays: LOW = on
+
+
+def light_set(key, on):
+    """
+    One light on or off. On the Pro the 12 V rail comes up first, and goes down again once
+    the last light is off (it feeds all of them). On the DIY the relays switch the lights directly.
+    """
+    pins = _light_pins(key)
+    if is_pro():
+        if on:
+            rail_12v(True)
+            _out_many(pins, True)
+        else:
+            _out_many(pins, False)
+            if not any(light_is_on(k) for k, _ in test_lights() if k != key):
+                rail_12v(False)
+    else:
+        _out_many(pins, not on)
+    print(f"{key} {'on' if on else 'off'}")
+
+
+# ------------------------------------------------------------- party show --
+# PARTY mode's light show (Party.py), also the web app's Light test "party" (webapp/light_test.py):
+# the flash, then the Mothbeams, then everything, over and over. Switching every light and the
+# 12 V rail this often is also a good stress test of the lights and the power supply.
+PARTY_STEP_S = 0.2
+
+
+def party(step_s=PARTY_STEP_S, stop=None, sleep=time.sleep):
+    """
+    Run the party show until stop() returns True (never, by default: Party mode runs until killed).
+    step_s is the pause after each step, or a function returning it (so the speed can change while it
+    runs). Every light is off when it returns.
+    """
+    steps = (flash_on, all_lights_off, attract_on, all_lights_on, all_lights_off)
+    try:
+        while True:
+            for step in steps:
+                if stop is not None and stop():
+                    return
+                step()
+                sleep(step_s() if callable(step_s) else step_s)
+    finally:
+        all_lights_off()
+
+
 def all_lights_on():
     """Everything lit. Used by PARTY mode."""
     if is_pro():

@@ -174,6 +174,63 @@ check("fallback when pinctrl is missing: RPi.GPIO with initial= (no relay glitch
 hw, gpio, runs = diy_hw({}); hw.rail_12v(True); hw.rail_3v3(True)
 check("diy: rail helpers are no-ops", gpio.outs()==[])
 
+# ------------------------------------------- one light at a time (web light test) --
+hw, gpio, runs = pro_hw({})
+check("pro test lights: A1 A2 A3 EXT FLASH", [k for k, _ in hw.test_lights()] == ["A1", "A2", "A3", "EXT", "FLASH"])
+hw.light_set("A2", True)
+check("pro A2 on: 12V rail first, then only its channel (CH1, GPIO 5)", gpio.outs() == [(23,1),(5,1)])
+hw, gpio, runs = pro_hw({}); hw.light_set("A1", True); hw.light_set("A3", True)
+check("pro A1 is CH3 (GPIO 9) and A3 is CH2 (GPIO 6), as found on a real Pro", gpio.outs() == [(23,1),(9,1),(23,1),(6,1)])
+hw, gpio, runs = pro_hw({}); hw.light_set("EXT", True)
+check("pro EXT on drives both EXT pins (22 and the early-PCB 7)", gpio.outs() == [(23,1),(22,1),(7,1)])
+hw, gpio, runs = pro_hw({5:"op dl pn | lo", 6:"op dl pn | lo", 9:"op dl pn | lo", 22:"op dl pn | lo", 19:"op dl pn | lo"})
+hw.light_set("A1", False)
+check("pro last light off: its pin low, then the rail down", gpio.outs() == [(9,0),(23,0)])
+hw, gpio, runs = pro_hw({5:"op dl pn | lo", 6:"op dh pn | hi", 9:"op dl pn | lo", 22:"op dl pn | lo", 19:"op dl pn | lo"})
+hw.light_set("A1", False)
+check("pro another light still on: the rail stays up", gpio.outs() == [(9,0)])
+hw, gpio, runs = pro_hw({19:"op dh pn | hi", 5:"op dl pn | lo", 9:"op dh pn | hi"})
+check("pro light_is_on reads the right pin (flash on, A2=GPIO5 off, A1=GPIO9 on)",
+      hw.light_is_on("FLASH") and not hw.light_is_on("A2") and hw.light_is_on("A1"))
+hw, gpio, runs = diy_hw({})
+check("diy test lights: A B FLASH", [k for k, _ in hw.test_lights()] == ["A", "B", "FLASH"])
+hw.light_set("B", True); hw.light_set("B", False)
+check("diy relay B: LOW = on, HIGH = off, no rail pins", gpio.outs() == [(21,0),(21,1)])
+hw, gpio, runs = diy_hw({26:"op dl pn | lo"})
+check("diy light_is_on: a LOW relay is on", hw.light_is_on("A") and not hw.light_is_on("B"))
+try:
+    hw.light_set("A1", True); bad = False
+except ValueError:
+    bad = True
+check("a Pro light name on a DIY is refused, not guessed", bad)
+
+# --------------------------------------------- the party show (Party.py and the web light test) --
+hw, gpio, runs = pro_hw({})
+seen = []
+for name in ("flash_on", "all_lights_off", "attract_on", "all_lights_on"):
+    setattr(hw, name, (lambda n: (lambda: seen.append(n)))(name))
+n = [0]
+def stop_after_7():
+    n[0] += 1
+    return n[0] > 7
+hw.party(step_s=0.0, stop=stop_after_7, sleep=lambda s: None)
+check("party: Party mode's order -- flash, off, Mothbeams, all, off -- and every light off when it stops",
+      seen == ["flash_on", "all_lights_off", "attract_on", "all_lights_on", "all_lights_off", "flash_on", "all_lights_off", "all_lights_off"])
+waits = []
+seen.clear(); n[0] = 0
+hw.party(step_s=lambda: 0.05, stop=stop_after_7, sleep=waits.append)
+check("party: the step time can change while it runs (a function)", waits[:3] == [0.05, 0.05, 0.05])
+seen.clear()
+def boom(): raise RuntimeError("pinctrl died")
+hw.attract_on = boom
+try:
+    hw.party(step_s=0.0, stop=lambda: False, sleep=lambda s: None)
+except RuntimeError:
+    pass
+check("party: an error still leaves every light off", seen[-1] == "all_lights_off")
+party_src = open(os.path.join(str(HERE), "Party.py")).read()
+check("Party.py runs mothbox_hw.party() at its default 0.2 s", "mothbox_hw.party()" in party_src and hw.PARTY_STEP_S == 0.2)
+
 # ---------------------------------------------------------------- power --
 hw, gpio, runs, tmp = install_fakes(FakeBus({0x40}, {(0x40,0x02): swap(3025<<3), (0x40,0x04): swap(1040)}), pinctrl={27:"op dh pn | hi"})
 hw.HARDWARE_FILE.write_text("hardware=pro\nvoltage_sensor=ina219\n")

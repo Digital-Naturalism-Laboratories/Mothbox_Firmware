@@ -57,6 +57,9 @@
     z-index: 20;
   }
   .wrap { max-width: 1120px; margin: 0 auto; }
+  .crumbs { font-size: .85rem; color: var(--muted); margin: 0 0 .35rem; }
+  .crumbs a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  .crumbs span { margin: 0 .35rem; }
   h1 { margin: 0 0 .15rem; font-size: 1.25rem; letter-spacing: .01em; display: flex; align-items: center; gap: .5rem; }
   h1 .moth { display: block; width: 28px; height: 28px; }
   .sub { color: var(--muted); font-size: .85rem; margin: 0; }
@@ -255,8 +258,10 @@
 
 <header>
   <div class="wrap">
+    <!-- Only when the Mothbox itself serves this page (its web app): the way back to its home page. -->
+    <nav class="crumbs" id="crumbs" hidden><a href="/">Home</a><span>&rsaquo;</span>Settings<span>&rsaquo;</span><b>Mothbox settings</b></nav>
     <h1><img class="moth" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAErElEQVR4Xu2ZT0hUQRzH3wZqRYnIKrtbBrFGvZQOIW50CIo6hIQeoig72LEOXTrVoUuHLh0y6A9E1KWgTgZWgnUIKtjyZKYedAnW1txdUNlI14KXTxuZHec385v3Zve92O3Wvnm/+X0/853fb+YZMMr8X6DM9RsVABUHlDmByhbw0gB9wVHLnr8ru9ezhfBsYlt42QCwhfJWWQSgVHC0OQASSVbaCQBoa+iEowRAJhLaz1DCqr9jts1gKGkd+9GE1oUeSE9+5JHZUHsikGULqKogXeNJHk6coQSAhmAsHyK7sua690X7nbW0CAC0ZToHzOpAW+A3Fr6syykDsAO+CiasJWNxJbaKKHY8D4C6K8aWW+lKN3XUTrkriA2mkixWLHZcoRvl4knc5s6I0fqwbk33OgDvWlLW7MzcmnNkhxSsjbP9efN9z+QoHQ8Sy3MV1mnQ1iC/s3GEW4AkKHMEtviw9QELwMl+x+aOqgGYYBgIojZKV3KR62TzYHKlgaIAsG1Gtd/LKjH2OebkKHMrO5cSACwIrCAd41RXHARAB4ISkxVEHYJ0xFDRsuYAzEt0cn6D4TR/xwD8AENVNC9nLQCgHqvDzrwYboSzuWoFwAPBJnvgVvRq6FzNDZ6wqQeLN4euJC5D7tIhHATAHi11rB50euO1KiKuakOV0ZHeVdCddApn50ZNhDmYiIDJjrGyO4VKbHosBI7OB30Z4gXbfXr7uHmn1uSdD3hJs/cA+/9Dx7PW1Od0wU1OtuJ0nNehhJX/s3ozhbZO4nru2XBv8hTPeei7gGxL8C45Mgjsc5Hw2P1oa/hkzVcsbGyX4gL40JKxMjMZmWbwOWv5j/syVjq1Go88Y8WyvzdGGoyDww2oLYpJNBxtNGLx4Dq9oANkNsRMyusKomIrKpoq87FjDw2YdfVtgXleDOldQCeILdVbjaOppoCoOOmcj7fnWQhCB0B2dbMadsxSAaDzhzoZagvoAEEnED+ctqa/FH5Upp9PP//VHr/4Le4UNIk1cS3XN3I32SlyAgoAxkqpp/k9ny5NjpGk229HzcjZmnGRCNnHDfKum9hQHSK/owFg2wp21aAugH1fpYVqcQDU06EPErzVpT+J8eoAqQ+YD6f0ymIKp6saAK2KHXT4zNxsYjBVx1LG2psXmwdK93Hc1RZg95XssxQtCHMOeLvtu5XLz3P/0MHO9SI4Zln//jAi2j5FcQC96iIbsu1I1gYxXQczBlO3HBVBlrQoGfYZdn9DMXfEQgv7X9ZvFjkJqldKJ0FMYYFAiCq0ykEIsi3W9iVzgErrUgGgElc2tmg1QDaxyCXTTxYv2M/D3RvvkXFOnIfJwXcAZNdhjCiVMf8FgJGeuYWJ/tRGFWHYsb4BQFon7YAqo9royDaDt0SsSE/OAU6Si/XuPB/u3vSYPi2+iSStn0s5J+FQ7/jKAfQBqtjFj8T3HQDUsmkcpAygVCujUSM3lOgSZb8g/SZIRy1Wj9YNQSaank8JgJ9hqIjWAsAPMJyK1g6glDB0iC4qgGLA0C26ZADcwCimaE8AYGCUSrTnAHS3PTfxHLdBN5P66d0KAD+thhe5VBzgBXU/zfkXmP+EbjLVQy0AAAAASUVORK5CYII=" alt="" width="28" height="28"> Mothbox Settings Editor</h1>
-    <p class="sub">Edits the <code>mothbox_settings.csv</code> sitting next to this page. No spreadsheet, no text editor, no broken files. Focus, exposure and calibration live in <code>camera_settings.csv</code>, which has its own editor: <code>camera_settings_editor.html</code>.</p>
+    <p class="sub" id="filehint">Edits the <code>mothbox_settings.csv</code> sitting next to this page. No spreadsheet, no text editor, no broken files. Focus, exposure and calibration live in <code>camera_settings.csv</code>, which has its own editor: <code>camera_settings_editor.html</code>.</p>
     <div class="toolbar">
       <button id="btn-save" class="primary" disabled>Save</button>
       <button id="btn-defaults">Stock settings</button>
@@ -553,7 +558,7 @@
 
     <section>
       <h2>WiFi</h2>
-      <p class="sechint">A network the Mothbox should join when it is in a mode that turns WiFi on.</p>
+      <p class="sechint">A network for the Mothbox to join and remember. It is added at the next start-up in Debug, Party or HI POWER mode (the modes with WiFi), then these two boxes reset to the examples.</p>
 
       <div class="field">
         <label class="lbl" for="f-wifissid">Network name (SSID)</label>
@@ -568,6 +573,21 @@
         </div>
         <p class="hint">Stored as plain text in the CSV, exactly as it always has been. Leave the examples alone if you are not adding a network.</p>
         <div class="fielderr" id="e-wifipass"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Web app</h2>
+      <p class="sechint">The pages you open from a phone or laptop on the Mothbox's network: settings, status, photos, logs and tests. Read at the next start-up.</p>
+      <div class="field">
+        <label class="lbl" for="f-WEB_CONFIG">Web app on</label>
+        <select id="f-WEB_CONFIG" data-key="WEB_CONFIG">
+          <option value="DEBUG">In Debug mode only (recommended)</option>
+          <option value="DEBUG_HIPOWER">In Debug and HI POWER</option>
+          <option value="OFF">Never</option>
+        </select>
+        <p class="hint">The web app has no password of its own (only an optional PIN) and is not encrypted. That is fine in Debug, with you standing next to the box. In HI POWER the box can sit on a network for hours, so only turn it on there if you trust everyone on that network. Party mode never runs it.</p>
+        <div class="fielderr" id="e-WEB_CONFIG"></div>
       </div>
     </section>
 
@@ -686,7 +706,7 @@
       <pre id="preview"></pre>
     </section>
 
-    <section>
+    <section id="cardtips">
       <h2>Two things that can make Mothboxes not work</h2>
       <ul class="tips">
         <li><strong>Don&rsquo;t open the CSV on the card with Excel, Numbers, Vim, Sublime or Notepad++.</strong> They can possibly leave swap files and backups on the tiny boot partition and rewrite the file with different encodings and line endings. Use this page instead.</li>
@@ -699,6 +719,9 @@
 
 <script>
 "use strict";
+/* Served by the Mothbox web app (http), not opened from the SD card. (After "use strict": anything
+   before it would quietly switch strict mode off for the whole script.) */
+const IS_WEB_APP = location.protocol.startsWith("http");
 
 /* ------------------------------------------------------------------ *
  * Timezone list -- copied verbatim from timezone_list.txt so that this
@@ -877,8 +900,8 @@ const DEFAULTS = [
   ["bat_Wh", "142", " this is the watt-hours of power the battery is rated for - for talentcell pb1202b it is 142 - if your battery only have amp-hours you can multiply Ah by the voltage to get watt hours  "],
   ["bat_80perVolts", "12.0", " this is the voltage of the battery when its about 80 percent full (This helps you calibrate the overal battery percent meter for different batteries)"],
   ["bat_20perVolts", "10.5", " this is the voltage of the battery when it is about 20 percent full"],
-  ["wifissid", "examplessid", " write an SSID of a wifi you want to add to the pi "],
-  ["wifipass", "examplepass", " write the wifi password (not currently implemented)"],
+  ["wifissid", "examplessid", " wifi network to add: the Mothbox joins and saves it at its next Debug/Party/HI POWER start-up; then resets this to examplessid"],
+  ["wifipass", "examplepass", " that network's password (required: open networks are not supported). Reset to examplepass once the network is saved"],
   ["hi_power_always", "False", " True runs the box in HI POWER (wifi on - never sleeps) whenever the Active switch is on - like a Pro with its HI switch on. For a Mothbox DIY - which has no HI switch. Uses much more battery"],
   ["cloud_upload", "False", " True uploads new photos to the server below (with rclone). Only in HI POWER mode - and needs wifi or another internet connection"],
   ["cloud_service", "", " cloud upload: how to connect: sftp - ftps - ftp - webdav - s3 - or rclone_conf (uses rclone.conf next to this file). Stored as plain text"],
@@ -892,6 +915,7 @@ const DEFAULTS = [
   ["cloud_when", "between_windows", " cloud upload: between_windows (default: while the box waits - dark - between capture windows) or anytime"],
   ["cloud_interval", "60", " cloud upload: minutes between upload attempts (10-1440). One also starts when each capture window ends"],
   ["cloud_bwlimit", "", " cloud upload: optional speed limit - e.g. 2M (megabytes per second). Blank for none"],
+  ["WEB_CONFIG", "DEBUG", " web app (settings from a phone): OFF - DEBUG (default: only in Debug mode) - or DEBUG_HIPOWER (Debug and HI POWER). In HI POWER the box sits on a network for hours: only use DEBUG_HIPOWER on a network you trust"],
   ["photo_interval", "2", " time in minutes between each photo. Default is 2 minutes"],
   ["backup_interval", "5", " time in minutes between backups of new photos to the USB drive. Default is 5 (valid 1-999). A final backup always runs at the end of every capture window regardless"],
   ["hardware", "auto", " auto detects a Mothbox Pro PCB or a DIY relay build at boot. Set to pro or diy to force it if detection ever guesses wrong"],
@@ -906,8 +930,9 @@ const HANDLED = new Set(["autoname", "name", "timezone", "autoSystemTime", "manu
   "runtime", "weekday", "hour", "minute", "bat_voltage", "bat_Wh",
   "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "photo_interval",
   "backup_interval", "hardware", "gps", "rtc_battery", "second", "device_type",
-  "hi_power_always", "cloud_upload", "cloud_when", "cloud_interval", "cloud_bwlimit",
+  "hi_power_always", "cloud_upload", "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG",
   "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
+  "web_pin",      /* the web app's PIN: managed on the Mothbox's own PIN page; kept in the file, never shown or edited here */
   "cloud_token"   /* an early placeholder, never used: kept in old files, not shown */
 ]);   /* 'second' is not used by the Mothbox -- kept in the file, not shown */
 
@@ -1064,7 +1089,9 @@ function loadText(text, filename) {
     ? '<div class="msg warn"><strong>Notes about the file you opened:</strong><ul style="margin:.4rem 0 0;padding-left:1.1rem">' +
       problems.map((p) => "<li>" + p + "</li>").join("") + "</ul></div>"
     : "";
-  setStatus("Loaded " + loadedName + " (" + rows.length + " settings).", true);
+  /* From the web app there is no file to talk about: the form appearing says it loaded. */
+  if (IS_WEB_APP) setStatus("", true);
+  else setStatus("Loaded " + loadedName + " (" + rows.length + " settings).", true);
   showForm();
 }
 
@@ -1147,7 +1174,7 @@ function buildStaticControls() {
   ["name", "timezone", "manualTime", "runtime", "photo_interval", "backup_interval", "hardware",
    "rtc_battery", "bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts",
    "wifissid", "wifipass", "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
-   "cloud_when", "cloud_interval", "cloud_bwlimit"].forEach((key) => {
+   "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG"].forEach((key) => {
     const el = $("f-" + key);
     if (!el) return;
     el.addEventListener("input", () => { setVal(key, el.value); refresh(el); });
@@ -1194,7 +1221,7 @@ function buildOtherFields() {
   let n = 0;
   rows.forEach((r, idx) => {
     const key = (r.cells[colSetting] || "").trim();
-    if (!key || HANDLED.has(key)) return;
+    if (!key || HANDLED.has(key) || HANDLED.has(key.toUpperCase())) return;   /* WEB_CONFIG may be typed web_config */
     n++;
     const wrap = document.createElement("div");
     wrap.className = "field";
@@ -1263,6 +1290,16 @@ function doRefresh(skipEl) {
   setInput("f-backup_interval", getVal("backup_interval"), skipEl);
   setInput("f-hardware", (getVal("hardware") || "auto").toLowerCase(), skipEl);
   setInput("f-rtc_battery", (getVal("rtc_battery") || "").trim().toLowerCase(), skipEl);
+  /* WEB_CONFIG: what the firmware understands (net_info.web_config_value); anything else means DEBUG. */
+  {
+    const w = (getVal("WEB_CONFIG") || "DEBUG").trim().toUpperCase().replace(/[- ]/g, "_");
+    const aliases = { DEBUG_HI_POWER: "DEBUG_HIPOWER", DEBUG_HI_POW: "DEBUG_HIPOWER", DEBUG_AND_HIPOWER: "DEBUG_HIPOWER", NONE: "OFF", FALSE: "OFF", "0": "OFF" };
+    const v = aliases[w] || w;
+    setInput("f-WEB_CONFIG", ["OFF", "DEBUG", "DEBUG_HIPOWER"].includes(v) ? v : "DEBUG", skipEl);
+    /* A warning, not an error (no collector): saving stays possible. */
+    fieldErr("e-WEB_CONFIG", IS_WEB_APP && $("f-WEB_CONFIG").value === "OFF"
+      ? "Off also turns off these pages: after the next restart, settings can only be changed on the SD card." : "");
+  }
   ["bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret", "cloud_interval", "cloud_bwlimit"]
     .forEach((k) => setInput("f-" + k, getVal(k), skipEl));
   setCloudSelect("f-cloud_service", cloudService(getVal("cloud_service")), skipEl);
@@ -1433,7 +1470,7 @@ function doRefresh(skipEl) {
   btn.className = errors.length ? "" : "primary";
   btn.textContent = errors.length
     ? "Fix " + errors.length + " problem" + (errors.length > 1 ? "s" : "") + " to save"
-    : (fileHandle ? "Save into " + loadedName : "Save mothbox_settings.csv");
+    : (fileHandle ? "Save into " + loadedName : (IS_WEB_APP ? "Save settings" : "Save mothbox_settings.csv"));
 }
 
 /* ------------------------------------------------------------------ *
@@ -2709,6 +2746,7 @@ async function startup() {
   try {
     const r = await fetch("mothbox_settings.csv", { cache: "no-store" });
     if (r.ok) { loadText(await r.text(), "mothbox_settings.csv"); return; }
+    if (r.status === 401) { setStatus("This Mothbox needs its PIN. Open the Mothbox home page, sign in, then open this page again.", false); return; }
   } catch (e) { /* opened straight off the disk -- browsers forbid this read */ }
 
   setStatus("Drag mothbox_settings.csv onto this page to edit it.");
@@ -2716,6 +2754,12 @@ async function startup() {
     ? "Opened straight from the card, a browser will not let this page read the file next to it until you point at it — dragging it over is that one step. Everything after that, including saving, goes straight back into the same file."
     : "This browser cannot write files directly: it will put the edited copy in your downloads for you to drop onto the card. Chrome or Edge save in place instead.";
 }
+
+/* Served by the Mothbox itself (its web app): show the way back to its home page. */
+if (IS_WEB_APP && $("crumbs")) $("crumbs").hidden = false;
+/* From the web app the "file next to this page" line and the SD-card tips don't apply: hide them.
+   Opened from the card, nothing changes. */
+if (IS_WEB_APP) { $("filehint").hidden = true; $("cardtips").hidden = true; }
 
 $("btn-defaults").addEventListener("click", () => {
   if ($("form").hidden || confirm("Throw away the settings on screen and start from the stock ones?")) {
@@ -2744,8 +2788,16 @@ $("btn-save").addEventListener("click", async () => {
   if (location.protocol.startsWith("http")) {
     try {
       const r = await fetch("mothbox_settings.csv", { method: "PUT", body: text });
-      if (r.ok) { setStatus("Saved into mothbox_settings.csv.", true); return; }
-    } catch (e) { /* plain file servers say no -- fall through to a download */ }
+      if (r.ok) { setStatus("Saved into mothbox_settings.csv. The Mothbox uses the new settings the next time it starts up.", true); return; }
+      /* The Mothbox refused the file and says why: show that, do not hide it behind a download. */
+      if (r.status === 400 || r.status === 413) { setStatus("The Mothbox did not save it: " + (await r.text()), false); return; }
+      if (r.status === 401) { setStatus("Not signed in (or the Mothbox restarted). Open the Mothbox home page, sign in with the PIN, then try again. Nothing was saved.", false); return; }
+    } catch (e) {
+      /* The box answered nothing: over http that means the connection dropped (a phone on the
+         Mothbox's hotspot can lose it briefly). Never turn that into a quiet download. */
+      setStatus("Lost the connection to the Mothbox -- nothing was saved. Reconnect, then press Save again. Your changes are still on this page.", false);
+      return;
+    }
   }
 
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });

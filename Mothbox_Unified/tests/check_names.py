@@ -92,6 +92,7 @@ if __name__ == "__main__":
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     targets = sys.argv[1:] or [p for p in _glob.glob(os.path.join(root, "*.py"))
                                + _glob.glob(os.path.join(root, "scripts", "*.py"))
+                               + _glob.glob(os.path.join(root, "webapp", "*.py"))
                                if "legacy" not in p and "OldCustom" not in p]
     bad = 0
     for t in sorted(targets):

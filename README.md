@@ -15,6 +15,10 @@ Deploy `Mothbox_Unified/*` to `/home/pi/Desktop/Mothbox/` and `mothbox_custom_Un
 
 ## Deploying to a box
 
+> **New in the phone settings web app:** the image needs a one-time step (`webapp/setup_hotspot.sh`) that is not part of an
+> ordinary rsync. Image maintainers: read `Mothbox_Unified/webapp/README.md`, section "For the image maintainer", and step 11
+> of `Mothbox_Unified/zzzz_NewImageChecklist.txt`.
+
 Run both from the **Mac**, not from an SSH session on the Pi:
 
 ```bash
@@ -67,6 +71,29 @@ What differs per board, all handled inside `mothbox_hw.py`:
 | e-paper display | always | optional, tolerated if absent |
 
 # Changelog
+
+## 6.2.1 -- web app: on/off setting, restart and shut down, test photo types, party show
+
+- **`WEB_CONFIG`** (Mothbox settings, "Web app"): `DEBUG` (default) runs the web app in Debug mode only, `DEBUG_HIPOWER` in Debug and HI POWER, `OFF` never. Party mode never runs it (6.2.0 ran it in Debug, Party and HI POWER). From Scripsi's review: a root web app on plain http with at most a PIN is too open for a box sitting on a shared network for hours.
+- **Restart or shut down** from the web app, with a confirm step: lights off, the e-ink says SHUT DOWN (safe to unplug, and when it wakes) or RESTARTING, then the Scheduler's own power-off command. Refused while the disk is still unpacking or a photo is being taken; a staged bootloader update turns a shut down into a restart.
+- **Test photo types**: besides the default (TakePhoto.py, unchanged), a forced pseudo-global or regular photo, the camera calibration on its own, a calibrated photo without the flash, and a photo without the flash with auto exposure and focus. They run `webapp/test_camera.py`, which has TakePhoto's steps but never writes the box's calibration or pseudo-global state, keeps its own calibration, and saves into `photos_test/` (nights ending in `_tests`), never `photos/`.
+- **Light test**: the party show -- Party mode's light show, also a stress test of the lights and power supply -- for 60 s or until stopped, at 0.25x-4x speed. `Party.py` now runs the same `mothbox_hw.party()`. **The flash on its own now goes off after 30 s** (6.2.0 allowed 2 minutes; its LEDs overheat after about one).
+
+## 6.2.0 -- settings from a phone (web app)
+
+In Debug, Party and HI POWER the box serves a small web app: join its network (known wifi first, hotspot as the fallback), open its address, and use it from a phone or laptop. No SD card needed. Design, decisions and the phone test checklist: `Mothbox_Unified/webapp/README.md`. **Run `webapp/setup_hotspot.sh` once on the image master** (per-box hotspot name).
+
+- **Pages:** the Mothbox and camera settings editors (save straight to the box), Status (what the e-ink shows, plus more), Photos (nights, thumbnails, full-size download), Logs (read or download), and in Debug mode a **Test photo** and a **Light test** (one big button per light: A1, A2, A3, EXT and the flash on a Pro; everything goes off 2 minutes after the last press). One look throughout: a header with the moth and the box name, breadcrumbs, a colour per section, light/dark, and a home-screen icon.
+- **Connecting:** the hotspot is open and named after the box (`mothbox-<name>`), at `http://10.0.0.1/`. In **Debug the e-ink shows two QR codes**: 1 joins the hotspot, 2 opens the page (the address in capitals, the smallest and sturdiest code). On a saved network it shows that network's name and the page's code. In Party and HI POWER the status footer shows the address. In Debug, AccessPopup's 2-minute rescans are paused while the hotspot is up, so the phone is not dropped. Phones: airplane mode on, then wifi on.
+- **Safety:** secrets in the settings file are hidden in the browser; an optional PIN (off by default; clear `web_pin` on the SD card if forgotten). Saves are validated and written atomically, only when Save is pressed. A failed wifi join no longer writes the wifi password into the Scheduler log.
+- **The Test photo stays out of the photo pipeline:** `TakePhoto.py` is unchanged and run as cron runs it; the web app never writes its state files (photo time, calibration time), it only reads them to say how long to wait and whether the camera will re-focus first.
+- **E-ink and Status share one reader** (`box_info.py`), so they always agree. `UpdateDisplay.py` locks the panel, so the boot run, the 10-minute refresh and the network watcher never draw at once.
+- **Startup:** the web app starts as soon as the wifi is on; only Debug waits (up to 20 s) for an address before the first screen. Running `Scheduler.py` again by hand does not start a second web app.
+- **Clock from the phone:** a Clock page shows the box's time next to the phone's and sets the box (system clock and RTC) from the phone with one button, clearing CLOCK LOST; the home page warns when the box is 2+ minutes off. For the field, where there is no network time.
+- **Status page** also shows what Diagnostics records: light sensor, temperature probes, the Pi's 5 V input and under-voltage flags, the clock chip and coin cell, the detected hardware and the GPS.
+- **Debug screen** says "CURRENT WIFI: <name>"; on a saved network, "Current Wifi:" and the name. The Light test's A1/A2/A3 match the board's markings (checked on a Pro: CH3 = A1, CH1 = A2, CH2 = A3).
+- **Logs:** tested with a 200 MB log; downloads send exactly the announced size while a log is still being written.
+- **Photos page on a 1 GB Pi:** one full-size preview is made at a time (two thumbnails), and each night's file list is read once rather than once per thumbnail.
 
 ## 6.0.2 -- storage safety and bounded shutdown
 

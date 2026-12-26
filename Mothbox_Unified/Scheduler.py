@@ -72,6 +72,7 @@ from eeprom_safe import (
 from firstboot_guard import wait_for_firstboot_settle, filesystem_needs_expansion
 import schedule_core
 import clock_battery
+import net_info
 
 # Hardware abstraction (Mothbox Pro PCB vs DIY relay build) -- alongside too
 try:
@@ -528,6 +529,7 @@ SETTING_DEFAULTS = {
     "hi_power_always": False,  # Active runs as HI POWER (for a DIY, which has no HI switch)
     "gps": False,              # a GPS module is installed: read it at boot (else skip, ~10 s saved)
     "cloud_upload": False,     # Cloud_Backup.py uploads photos (HI POWER only)
+    "web_config": "DEBUG",     # WEB_CONFIG: which modes run the web app (net_info.web_app_enabled)
 }
 
 
@@ -652,6 +654,15 @@ def load_settings(filename):
                     result["gps"] = value.strip().lower() in ("true", "1", "yes", "on")
                 elif setting == "cloud_upload":
                     result["cloud_upload"] = value.strip().lower() in ("true", "1", "yes", "on")
+                elif setting == "web_pin":
+                    # The phone-config web app's optional PIN: read only by web_config.py.
+                    pass
+                elif setting.upper() == "WEB_CONFIG":
+                    # OFF | DEBUG (default) | DEBUG_HIPOWER: which modes start the web app.
+                    result["web_config"] = net_info.web_config_value(value)
+                    if result["web_config"] != value.strip().upper():
+                        print(f"WARNING: WEB_CONFIG '{value.strip()}' is not OFF, DEBUG or DEBUG_HIPOWER "
+                              f"-- using {result['web_config']}")
                 elif setting.startswith("cloud_"):
                     # The connection and timing: read directly by Cloud_Backup.py.
                     pass
@@ -1110,7 +1121,9 @@ def provision_wifi(ssid, password):
         print(f"[OK] Successfully added and connected to WiFi network: '{ssid}'")
         return True
     except subprocess.CalledProcessError as error:
-        print(f"[!] Failed to connect to WiFi network '{ssid}': {error}")
+        # Not {error}: its text repeats the whole nmcli command, password included, and the
+        # logs can be read from the web app.
+        print(f"[!] Failed to connect to WiFi network '{ssid}' (nmcli exit code {error.returncode})")
         return False
 
 
@@ -1410,6 +1423,39 @@ def run_script(script_path, *args, show_output=True, timeout_s=180):
         print(f"[!] Error running {script_path}: {e.stderr.strip() if e.stderr else 'Unknown error'}")
 
 
+def start_web_config():
+    """
+    The modes WEB_CONFIG allows (Debug by default; HI POWER too with DEBUG_HIPOWER): start the phone-config web app
+    (webapp/web_config.py, see webapp/README.md) as a detached background process. Never raises and
+    never waits: a web-server problem must not stop the box booting or the session starting.
+    Running Scheduler.py again by hand is safe: a second web app finds port 80 taken and exits.
+    """
+    try:
+        log_dir = "/home/pi/Desktop/Mothbox/logs"
+        os.makedirs(log_dir, exist_ok=True)
+        out = open(os.path.join(log_dir, "web_config_log.txt"), "a")
+        Popen(["python3", "/home/pi/Desktop/Mothbox/webapp/web_config.py"],
+              stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        log_ok("Web config app started (settings from a phone: see the address in the display footer).")
+    except Exception as e:
+        log_warn(f"Could not start the web config app ({e})")
+
+
+def wait_for_address(max_s=20, step_s=2):
+    """
+    Give the network up to max_s seconds to hand the box an address (and the web app to open
+    its port) so the boot display can show where to connect. Returns the footer text, or ''.
+    Only called in the wifi modes; the boot goes on regardless.
+    """
+    waited = 0
+    while True:
+        text = net_info.display_text()
+        if text or waited >= max_s:
+            return text
+        sleep(step_s)
+        waited += step_s
+
+
 def run_mode_script(script_path):
     """
     Run one of the per-mode scripts (DebugMode.py, Party.py, Attract_Off.py).
@@ -1577,7 +1623,7 @@ def clear_clock_lost_if_synced():
     """CLOCK LOST stays on the display until the time is set again."""
     try:
         if clock_battery.was_clock_lost(CONTROL_ROOT) and ntp_synced():
-            os.system("hwclock -w")                 # the RTC gets the good time too
+            clock_battery.save_time_to_rtc()        # the RTC gets the good time too (full path: cron's PATH has no sbin)
             clock_battery.clear_clock_lost(CONTROL_ROOT, time.time())
             log_ok("The clock was set from the network -- CLOCK LOST cleared.")
             return True
@@ -2146,7 +2192,29 @@ if mode=="QR_PROG":
 # ----- Mode kills desktop mode for everything but DEBUG and PARTY   
 configure_display_for_mode(mode)
 
+# The hotspot is named after this box ("mothbox-<name>") so a workshop full of Mothboxes can tell them apart.
+# Cheap (a file write and an nmcli call) and radio-independent, so it runs in every mode.
+try:
+    _box_name = get_control_values(os.path.join(CONTROL_ROOT, "name.txt")).get("name", "")
+    log_info(f"Hotspot name: {net_info.apply_hotspot_name(_box_name) or '(could not be set)'}")
+except Exception as e:
+    log_warn(f"Could not set the hotspot name ({e})")
+try:
+    if net_info.apply_hotspot_address():
+        log_info(f"Hotspot address set to {net_info.HOTSPOT_IP}")
+except Exception as e:
+    log_warn(f"Could not set the hotspot address ({e})")
+
 configure_wifi_for_mode(mode)
+
+# The settings web app starts as soon as the radio is on, so it is listening by the time the
+# network has an address (the display shows it at LAUNCH -- Display). WEB_CONFIG says in which
+# modes: Debug only by default, Debug and HI POWER, or never; never in Party.
+WEB_APP_ON = net_info.web_app_enabled((settings or {}).get("web_config"), mode)
+if WEB_APP_ON:
+    start_web_config()
+elif mode in ("DEBUG", "PARTY", "HI_POW"):
+    log_info(f"Web app off in {mode} mode (WEB_CONFIG={(settings or {}).get('web_config', 'DEBUG')})")
 
 log_section("CONFIGURATION -- WiFi Provisioning")
 handle_wifi_provisioning(settings.get("ssid", None), settings.get("wifipass", None), mode)
@@ -2264,6 +2332,21 @@ else:
 log_section("LAUNCH -- Display")
 log_info("Updating ePaper display (if available)...")
 GPIO.cleanup()
+if WEB_APP_ON:
+    # The web app started at CONFIGURATION -- WiFi. In DEBUG the screen is the "how to connect"
+    # screen, so give the network a moment to hand out an address first; HI POWER doesn't wait
+    # (a session should not start later for a footer). Whatever arrives later is picked up by the
+    # watcher, which redraws the display. With the web app off there is no address to show.
+    if mode == "DEBUG":
+        _addr = wait_for_address()
+        log_info(f"Network address for the display: {_addr!r}" if _addr else
+                 "No network address yet -- the display will update when one appears.")
+    try:
+        _watch_log = open("/home/pi/Desktop/Mothbox/logs/web_config_log.txt", "a")
+        Popen(["python3", "/home/pi/Desktop/Mothbox/net_info.py", "--watch"] + (["--debug"] if mode == "DEBUG" else []),
+              stdout=_watch_log, stderr=subprocess.STDOUT, start_new_session=True)
+    except Exception as e:
+        log_warn(f"Could not start the network watcher ({e})")
 run_helper("/home/pi/Desktop/Mothbox/UpdateDisplay.py", "Display error")
 
 

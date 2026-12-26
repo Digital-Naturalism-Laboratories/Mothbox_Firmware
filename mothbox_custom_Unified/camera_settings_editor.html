@@ -56,6 +56,9 @@
     z-index: 20;
   }
   .wrap { max-width: 1120px; margin: 0 auto; }
+  .crumbs { font-size: .85rem; color: var(--muted); margin: 0 0 .35rem; }
+  .crumbs a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  .crumbs span { margin: 0 .35rem; }
   h1 { margin: 0 0 .15rem; font-size: 1.25rem; letter-spacing: .01em; display: flex; align-items: center; gap: .5rem; }
   h1 .moth { display: block; width: 28px; height: 28px; }
   .sub { color: var(--muted); font-size: .85rem; margin: 0; }
@@ -247,8 +250,10 @@
 
 <header>
   <div class="wrap">
+    <!-- Only when the Mothbox itself serves this page (its web app): the way back to its home page. -->
+    <nav class="crumbs" id="crumbs" hidden><a href="/">Home</a><span>&rsaquo;</span>Settings<span>&rsaquo;</span><b>Camera settings</b></nav>
     <h1><img class="moth" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAErElEQVR4Xu2ZT0hUQRzH3wZqRYnIKrtbBrFGvZQOIW50CIo6hIQeoig72LEOXTrVoUuHLh0y6A9E1KWgTgZWgnUIKtjyZKYedAnW1txdUNlI14KXTxuZHec385v3Zve92O3Wvnm/+X0/853fb+YZMMr8X6DM9RsVABUHlDmByhbw0gB9wVHLnr8ru9ezhfBsYlt42QCwhfJWWQSgVHC0OQASSVbaCQBoa+iEowRAJhLaz1DCqr9jts1gKGkd+9GE1oUeSE9+5JHZUHsikGULqKogXeNJHk6coQSAhmAsHyK7sua690X7nbW0CAC0ZToHzOpAW+A3Fr6syykDsAO+CiasJWNxJbaKKHY8D4C6K8aWW+lKN3XUTrkriA2mkixWLHZcoRvl4knc5s6I0fqwbk33OgDvWlLW7MzcmnNkhxSsjbP9efN9z+QoHQ8Sy3MV1mnQ1iC/s3GEW4AkKHMEtviw9QELwMl+x+aOqgGYYBgIojZKV3KR62TzYHKlgaIAsG1Gtd/LKjH2OebkKHMrO5cSACwIrCAd41RXHARAB4ISkxVEHYJ0xFDRsuYAzEt0cn6D4TR/xwD8AENVNC9nLQCgHqvDzrwYboSzuWoFwAPBJnvgVvRq6FzNDZ6wqQeLN4euJC5D7tIhHATAHi11rB50euO1KiKuakOV0ZHeVdCddApn50ZNhDmYiIDJjrGyO4VKbHosBI7OB30Z4gXbfXr7uHmn1uSdD3hJs/cA+/9Dx7PW1Od0wU1OtuJ0nNehhJX/s3ozhbZO4nru2XBv8hTPeei7gGxL8C45Mgjsc5Hw2P1oa/hkzVcsbGyX4gL40JKxMjMZmWbwOWv5j/syVjq1Go88Y8WyvzdGGoyDww2oLYpJNBxtNGLx4Dq9oANkNsRMyusKomIrKpoq87FjDw2YdfVtgXleDOldQCeILdVbjaOppoCoOOmcj7fnWQhCB0B2dbMadsxSAaDzhzoZagvoAEEnED+ctqa/FH5Upp9PP//VHr/4Le4UNIk1cS3XN3I32SlyAgoAxkqpp/k9ny5NjpGk229HzcjZmnGRCNnHDfKum9hQHSK/owFg2wp21aAugH1fpYVqcQDU06EPErzVpT+J8eoAqQ+YD6f0ymIKp6saAK2KHXT4zNxsYjBVx1LG2psXmwdK93Hc1RZg95XssxQtCHMOeLvtu5XLz3P/0MHO9SI4Zln//jAi2j5FcQC96iIbsu1I1gYxXQczBlO3HBVBlrQoGfYZdn9DMXfEQgv7X9ZvFjkJqldKJ0FMYYFAiCq0ykEIsi3W9iVzgErrUgGgElc2tmg1QDaxyCXTTxYv2M/D3RvvkXFOnIfJwXcAZNdhjCiVMf8FgJGeuYWJ/tRGFWHYsb4BQFon7YAqo9royDaDt0SsSE/OAU6Si/XuPB/u3vSYPi2+iSStn0s5J+FQ7/jKAfQBqtjFj8T3HQDUsmkcpAygVCujUSM3lOgSZb8g/SZIRy1Wj9YNQSaank8JgJ9hqIjWAsAPMJyK1g6glDB0iC4qgGLA0C26ZADcwCimaE8AYGCUSrTnAHS3PTfxHLdBN5P66d0KAD+thhe5VBzgBXU/zfkXmP+EbjLVQy0AAAAASUVORK5CYII=" alt="" width="28" height="28"> Mothbox Camera Settings Editor</h1>
-    <p class="sub">Edits the <code>camera_settings.csv</code> sitting next to this page &mdash; focus, exposure, calibration and image options. The schedule and battery live in the other editor, <code>mothbox_settings_editor.html</code>.</p>
+    <p class="sub" id="filehint">Edits the <code>camera_settings.csv</code> sitting next to this page &mdash; focus, exposure, calibration and image options. The schedule and battery live in the other editor, <code>mothbox_settings_editor.html</code>.</p>
     <div class="toolbar">
       <button id="btn-save" class="primary" disabled>Save</button>
       <button id="btn-defaults">Stock settings</button>
@@ -485,7 +490,7 @@
       <pre id="preview"></pre>
     </section>
 
-    <section>
+    <section id="cardtips">
       <h2>Two things that can make Mothboxes not work</h2>
       <ul class="tips">
         <li><strong>Don&rsquo;t open the CSV on the card with Excel, Numbers, Vim, Sublime or Notepad++.</strong> They can leave swap files and backups on the tiny boot partition and rewrite the file with different encodings and line endings. Use this page instead.</li>
@@ -498,6 +503,9 @@
 
 <script>
 "use strict";
+/* Served by the Mothbox web app (http), not opened from the SD card. (After "use strict": anything
+   before it would quietly switch strict mode off for the whole script.) */
+const IS_WEB_APP = location.protocol.startsWith("http");
 
 const FILE_NAME = "camera_settings.csv";
 
@@ -791,7 +799,9 @@ function loadText(text, filename) {
   $("loaderrors").innerHTML = problems.length
     ? '<div class="msg warn"><strong>Notes about the file you opened:</strong><ul style="margin:.4rem 0 0;padding-left:1.1rem">' + problems.map((p) => "<li>" + p + "</li>").join("") + "</ul></div>"
     : "";
-  setStatus("Loaded " + loadedName + " (" + rows.length + " settings).", true);
+  /* From the web app there is no file to talk about: the form appearing says it loaded. */
+  if (IS_WEB_APP) setStatus("", true);
+  else setStatus("Loaded " + loadedName + " (" + rows.length + " settings).", true);
   showForm();
 }
 
@@ -956,7 +966,7 @@ function doRefresh(skipEl) {
   btn.className = errors.length ? "" : "primary";
   btn.textContent = errors.length
     ? "Fix " + errors.length + " problem" + (errors.length > 1 ? "s" : "") + " to save"
-    : (fileHandle ? "Save into " + loadedName : "Save " + FILE_NAME);
+    : (fileHandle ? "Save into " + loadedName : (IS_WEB_APP ? "Save settings" : "Save " + FILE_NAME));
 }
 
 /* ---------------- wiring (same flow as the settings editor) ---------------- */
@@ -971,12 +981,19 @@ async function startup() {
   try {
     const r = await fetch(FILE_NAME, { cache: "no-store" });
     if (r.ok) { loadText(await r.text(), FILE_NAME); return; }
+    if (r.status === 401) { setStatus("This Mothbox needs its PIN. Open the Mothbox home page, sign in, then open this page again.", false); return; }
   } catch (e) { /* opened straight off the disk */ }
   setStatus("Drag " + FILE_NAME + " onto this page to edit it.");
   $("dropwhy").textContent = canHandle
     ? "Opened straight from the card, a browser will not let this page read the file next to it until you point at it — dragging it over is that one step. Everything after that, including saving, goes straight back into the same file."
     : "This browser cannot write files directly: it will put the edited copy in your downloads for you to drop onto the card. Chrome or Edge save in place instead.";
 }
+
+/* Served by the Mothbox itself (its web app): show the way back to its home page. */
+if (IS_WEB_APP && $("crumbs")) $("crumbs").hidden = false;
+/* From the web app the "file next to this page" line and the SD-card tips don't apply: hide them.
+   Opened from the card, nothing changes. */
+if (IS_WEB_APP) { $("filehint").hidden = true; $("cardtips").hidden = true; }
 
 $("btn-defaults").addEventListener("click", () => {
   if ($("form").hidden || confirm("Throw away the settings on screen and start from the stock ones?")) loadDefaults();
@@ -999,8 +1016,16 @@ $("btn-save").addEventListener("click", async () => {
   if (location.protocol.startsWith("http")) {
     try {
       const r = await fetch(FILE_NAME, { method: "PUT", body: text });
-      if (r.ok) { setStatus("Saved into " + FILE_NAME + ".", true); return; }
-    } catch (e) { /* fall through */ }
+      if (r.ok) { setStatus("Saved into " + FILE_NAME + ". The camera reads it again for the next photo.", true); return; }
+      /* The Mothbox refused the file and says why: show that, do not hide it behind a download. */
+      if (r.status === 400 || r.status === 413) { setStatus("The Mothbox did not save it: " + (await r.text()), false); return; }
+      if (r.status === 401) { setStatus("Not signed in (or the Mothbox restarted). Open the Mothbox home page, sign in with the PIN, then try again. Nothing was saved.", false); return; }
+    } catch (e) {
+      /* The box answered nothing: over http that means the connection dropped (a phone on the
+         Mothbox's hotspot can lose it briefly). Never turn that into a quiet download. */
+      setStatus("Lost the connection to the Mothbox -- nothing was saved. Reconnect, then press Save again. Your changes are still on this page.", false);
+      return;
+    }
   }
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");

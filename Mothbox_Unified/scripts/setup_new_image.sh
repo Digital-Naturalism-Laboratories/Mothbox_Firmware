@@ -80,7 +80,7 @@ python3 -c "from PIL import _imagingft" 2>/dev/null \
 python3 -c "import piexif, numpy, psutil, smbus2" 2>/dev/null \
   && ok "python modules (piexif, numpy, psutil, smbus2)" \
   || bad "a required python module is missing -- see the traceback: python3 -c 'import piexif, numpy, psutil, smbus2'"
-for f in mothbox_hw.py mothbox_exif.py Scheduler.py Backup_Files.py Cloud_Backup.py schedule_core.py session.py clock_battery.py capture_yuv.py pisp_mothbox.yaml TakePhoto.py UpdateDisplay.py display_render.py eeprom_safe.py firstboot_guard.py DebugMode.py Party.py graphics/fonts/Galmuri/Galmuri11-Bold.ttf graphics/display/mothbox_logo_bw.png; do
+for f in mothbox_hw.py mothbox_exif.py Scheduler.py Backup_Files.py Cloud_Backup.py schedule_core.py session.py clock_battery.py net_info.py box_info.py qrcodegen.py webapp/web_config.py webapp/box_status.py webapp/photo_browser.py webapp/log_browser.py webapp/take_test_photo.py webapp/test_camera.py webapp/light_test.py webapp/clock_sync.py webapp/power.py webapp/static/moth.png webapp/static/icon-192.png webapp/setup_hotspot.sh capture_yuv.py pisp_mothbox.yaml TakePhoto.py UpdateDisplay.py display_render.py eeprom_safe.py firstboot_guard.py DebugMode.py Party.py graphics/fonts/Galmuri/Galmuri11-Bold.ttf graphics/display/mothbox_logo_bw.png; do
   [ -f "/home/pi/Desktop/Mothbox/$f" ] || bad "missing /home/pi/Desktop/Mothbox/$f -- rsync did not complete"
 done
 
@@ -108,6 +108,26 @@ fi
 hdr "5. Which Mothbox does the firmware think this is?"
 python3 /home/pi/Desktop/Mothbox/mothbox_hw.py 2>/dev/null | sed 's/^/       /' \
   || warn "hardware detection failed -- run: python3 /home/pi/Desktop/Mothbox/mothbox_hw.py"
+
+hdr "6. Phone settings web app and hotspot (webapp/README.md)"
+# Warnings, not failures: a box without these still takes photos. Fix: sudo bash webapp/setup_hotspot.sh (once per image).
+(cd /home/pi/Desktop/Mothbox/webapp && python3 -c "import web_config, net_info, box_info, qrcodegen, box_status, photo_browser, log_browser, take_test_photo, test_camera, light_test, clock_sync, power" 2>/dev/null) \
+  && ok "web_config.py and net_info.py import cleanly" \
+  || warn "web_config.py / net_info.py do not import -- rsync did not complete or Python is too old"
+if [ -f /usr/bin/accesspopup ]; then
+  grep -q "hotspot_ssid.txt" /usr/bin/accesspopup \
+    && ok "accesspopup reads the per-box hotspot name" \
+    || warn "hotspot name is the same on every box -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
+else
+  warn "/usr/bin/accesspopup not found: this image has no hotspot (AccessPopup is not installed)"
+fi
+[ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ] \
+  && warn "old captive-portal DNS file present -- remove it: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
+grep -q "192\.168\.50\." /usr/bin/accesspopup 2>/dev/null \
+  && warn "accesspopup still has the old hotspot address 192.168.50.x -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
+nmcli -g 802-11-wireless.ssid connection show AccessPopup >/dev/null 2>&1 \
+  && ok "AccessPopup hotspot profile exists (now: $(nmcli -g 802-11-wireless.ssid connection show AccessPopup 2>/dev/null))" \
+  || warn "no AccessPopup hotspot profile yet (it is created the first time the hotspot starts)"
 
 hdr "Result"
 [ "$NEEDS_REBOOT" = "1" ] && printf '  config.txt changed -- REBOOT before trusting the checks above.\n'

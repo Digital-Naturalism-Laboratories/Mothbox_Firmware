@@ -25,16 +25,17 @@ fi
 
 count() { [ -d "$1" ] && find "$1" -type f | wc -l || echo 0; }
 echo "This prepares THIS box's card to become the image for every other box. It will:"
-echo "  - delete all photos:    $(count $MB/photos) in photos/, $(count $MB/photos_backedup) in photos_backedup/"
+echo "  - delete all photos:    $(count $MB/photos) in photos/, $(count $MB/photos_backedup) in photos_backedup/, $(count $MB/photos_test) test photos"
 echo "  - delete all logs:      $(count $MB/logs) files in logs/"
 echo "  - wipe per-box state:   $STATE/*.txt + clock_battery_log.csv (name, GPS, calibration, schedule, coin cell)"
 echo "  - keep the ssh host keys, so every box from this image has the same one"
+echo "  - reset the saved hotspot's name to the default 'mothboxwifi' (each box renames its own at boot)"
 echo "  - tidy the boot partition and the apt / journal caches"
 read -r -p "Type yes to continue: " answer
 [ "$answer" = "yes" ] || { echo "Stopped -- nothing was changed."; exit 1; }
 
 hdr "Photos and logs (step 5)"
-for d in photos photos_backedup logs; do
+for d in photos photos_backedup photos_test logs; do
   if [ -d "$MB/$d" ]; then
     rm -rf "${MB:?}/$d"
   fi
@@ -45,10 +46,11 @@ done
 
 hdr "Per-box state (5a)"
 rm -f "$STATE"/*.txt "$STATE"/*.tmp "$STATE"/clock_battery_log.csv
+rm -rf "$STATE/thumbs" "$STATE/web_backup"           # photo thumbnails and saved-settings backups of the master
 ok "$STATE is empty -- it regenerates on first boot (incl. this box's coin cell history)"
 
 hdr "Test leftovers and caches (5b)"
-rm -rf "$MB/__pycache__" "$MB/tests/__pycache__" "$MB/scripts/__pycache__" "$MB/tools/__pycache__" "$MB/tools/mock_out"
+rm -rf "$MB/__pycache__" "$MB/tests/__pycache__" "$MB/scripts/__pycache__" "$MB/webapp/__pycache__" "$MB/webapp/tests/__pycache__" "$MB/tools/__pycache__" "$MB/tools/mock_out"
 rm -f /home/pi/thermtest.log /home/pi/fat_*.txt /home/pi/settings_backup.csv
 [ -d /media/usbtest ] && ! mountpoint -q /media/usbtest && rmdir /media/usbtest 2>/dev/null
 ok "python caches, display mock output and test files removed"
@@ -93,6 +95,26 @@ if [ -n "$AP" ]; then
   ok "hotspot profile AccessPopup: $AP(ssid, security, password)"
 else
   warn "no working AccessPopup hotspot profile -- boxes away from known wifi will have no hotspot"
+fi
+# Each box names its own hotspot (webapp/README.md). That is an image change made by webapp/setup_hotspot.sh.
+# The saved hotspot profile carries THIS master's hotspot name (mothbox-<master name>). Put the default back so
+# a freshly flashed box does not advertise the master's name for its first minute; Scheduler.py renames it
+# to the box's own name at every boot. (hotspot_ssid.txt itself is wiped with the other state/*.txt.)
+if [ -n "$AP" ]; then
+  CUR=$(nmcli -g 802-11-wireless.ssid connection show AccessPopup 2>/dev/null | tr -d '\r\n')
+  if [ "$CUR" != "mothboxwifi" ]; then
+    nmcli connection modify AccessPopup 802-11-wireless.ssid mothboxwifi 2>/dev/null \
+      && ok "saved hotspot name reset from '$CUR' to the default 'mothboxwifi'" \
+      || warn "could not reset the hotspot name (it is '$CUR'): sudo nmcli connection modify AccessPopup 802-11-wireless.ssid mothboxwifi"
+  fi
+fi
+if grep -q "hotspot_ssid.txt" /usr/bin/accesspopup 2>/dev/null; then
+  ok "accesspopup reads the per-box hotspot name"
+else
+  warn "every box would share one hotspot name -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
+fi
+if [ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ]; then
+  warn "old captive-portal DNS file present -- remove it: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 fi
 
 hdr "Boot partition (5d)"
@@ -150,6 +172,22 @@ fi
 rm -f "$STATE/cloud_confirmed.txt" "$STATE/cloud_status.json" "$STATE/rclone.conf"
 ok "cloud upload ledger, status and the box's rclone.conf copy cleared"
 
+hdr "Web app PIN and phone check (webapp/README.md)"
+# A PIN set while testing would ship to every box, and a box's owner could not tell why the settings page asks for one.
+WPIN=$(grep -E "^web_pin," "$FAT/mothbox_settings.csv" | tail -1 | cut -d, -f2 | tr -d ' \r')
+if [ -n "$WPIN" ]; then
+  warn "a web app PIN is set in the settings (would ship to every box). Clear the web_pin value, or re-rsync mothbox_custom_Unified"
+else
+  ok "no web app PIN in the settings (the default: off)"
+fi
+WCFG=$(grep -iE "^web_config," "$FAT/mothbox_settings.csv" | tail -1 | cut -d, -f2 | tr -d ' \r' | tr '[:lower:]' '[:upper:]')
+case "${WCFG:-DEBUG}" in
+  DEBUG) ok "WEB_CONFIG = ${WCFG:-DEBUG (not in the file: the default)}: the web app runs in Debug mode only" ;;
+  OFF) warn "WEB_CONFIG = OFF ships to every box: no web app at all (fine if intended)" ;;
+  DEBUG_HIPOWER) warn "WEB_CONFIG = DEBUG_HIPOWER ships to every box: the web app also runs in HI POWER, on whatever network a box joins" ;;
+  *) warn "WEB_CONFIG = $WCFG is not OFF, DEBUG or DEBUG_HIPOWER -- boxes will treat it as DEBUG" ;;
+esac
+
 hdr "Clock coin cell"
 CELL=$(grep -E "^rtc_battery," "$FAT/mothbox_settings.csv" | cut -d, -f2 | tr -d ' \r')
 echo "  rtc_battery = ${CELL:-<missing>}  (every box flashed from this image starts with this)"
@@ -159,6 +197,17 @@ if grep -qE "^[[:space:]]*dtparam=rtc_bbat_vchg" /boot/firmware/config.txt; then
   warn "  sudo sed -i 's/^dtparam=rtc_bbat_vchg=/#dtparam=rtc_bbat_vchg=/' /boot/firmware/config.txt"
 else
   ok "config.txt does not charge the coin cell by itself"
+fi
+
+hdr "Network time"
+# Testing the web app's Clock page means switching network time off (timedatectl set-ntp false), and that
+# setting survives a reboot. Scheduler.py turns it back on at boot (autoSystemTime=True), but the image
+# should not depend on that.
+if [ "$(timedatectl show -p NTP --value 2>/dev/null)" = "yes" ]; then
+  ok "network time is on"
+else
+  timedatectl set-ntp true 2>/dev/null && ok "network time was off (a clock test?) -- switched back on" \
+    || warn "network time is off and could not be switched on: sudo timedatectl set-ntp true"
 fi
 
 hdr "config.txt and the rest (9)"
