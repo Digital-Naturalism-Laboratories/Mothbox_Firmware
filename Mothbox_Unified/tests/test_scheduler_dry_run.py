@@ -35,6 +35,9 @@ SCENARIOS = {
     "prewindow": dict(start=(2026, 11, 5, 18, 56), csv={"runtime": "60"}),
     # 55-minute hourly windows: a 5-minute dark gap the box stays up through
     "gap": dict(start=(2026, 11, 5, 19, 30), csv={"hour": "19;20", "runtime": "55"}),
+    # cloud_upload EACH_PHOTO in Active: a last upload before the box powers off
+    "each_photo": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "EACH_PHOTO"}),
+    "batches": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "True"}),
     # typos that used to crash the Scheduler at boot
     "typo": dict(start=(2026, 11, 5, 20, 30), csv={"hour": "19 21", "runtime": "0"}),
     # Active switch off
@@ -499,6 +502,21 @@ def main():
         check("gap: only one power-off, after the second window",
               [e[0][:11] for e in find(r, "system", "shutdown -h now")], ["11-05 20:54"])
         halted_cleanly(r, "gap", (epoch(2026, 11, 6, 18, 58), "18:58 tomorrow"))
+
+    if want("each_photo"):
+        r = run("each_photo", verbose)
+        final = last_index(r, "cmd", "Cloud_Backup.py --final")
+        check("each_photo: the last upload runs once, after the USB backup and before the wake alarm",
+              (len(find(r, "cmd", "Cloud_Backup.py --final")),
+               last_index(r, "cmd", "Backup_Files.py --final") < final < last_index(r, "alarm")), (1, True))
+        check("each_photo: the lights are off by then", 0 <= last_index(r, "cmd", "Attract_Off.py") < final, True)
+        check("each_photo: still an ordinary Active night", (r["files"]["mode"], states(r)),
+              ("mode=STANDBY", ["booting", "active", "shutting_down"]))
+        halted_cleanly(r, "each_photo", (epoch(2026, 11, 5, 20, 58), "20:58 for the 21:00 window"))
+    if want("batches"):
+        r = run("batches", verbose)
+        check("batches: nothing to upload in Active, so no wait before powering off",
+              (find(r, "cmd", "Cloud_Backup.py"), len(find(r, "system", "shutdown -h now"))), ([], 1))
 
     if want("typo"):
         r = run("typo", verbose)

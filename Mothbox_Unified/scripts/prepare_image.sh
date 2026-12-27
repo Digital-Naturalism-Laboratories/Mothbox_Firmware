@@ -169,7 +169,8 @@ if [ -n "$CLOUD_SECRETS" ]; then
 else
   ok "no cloud login in the settings (cloud_upload = ${CLOUD_ON:-<missing>})"
 fi
-rm -f "$STATE/cloud_confirmed.txt" "$STATE/cloud_status.json" "$STATE/rclone.conf"
+rm -f "$STATE/cloud_confirmed.txt" "$STATE/cloud_status.json" "$STATE/rclone.conf" \
+      "$STATE/last_cloud_upload.txt" "$STATE/last_cloud_logs.txt"
 ok "cloud upload ledger, status and the box's rclone.conf copy cleared"
 
 hdr "Web app PIN and phone check (webapp/README.md)"

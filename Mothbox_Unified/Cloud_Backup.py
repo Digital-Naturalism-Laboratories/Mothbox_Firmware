@@ -14,16 +14,24 @@ When a photo may leave photos/ (may_leave_photos):
   - except when the SD card is low: then one confirmed copy is enough, so a
     dead internet connection or a full USB drive cannot stop the box.
 
-When it uploads (all must hold):
-  - cloud_upload is True in mothbox_settings.csv;
-  - the box is in HI POWER mode (the HI switch, or hi_power_always): the only
-    mode that runs wifi and stays awake;
-  - cloud_when allows it: between_windows (default) uploads while the box
-    waits, dark, between capture windows; anytime also uploads during them;
-  - cloud_interval minutes have passed since the last attempt.
+With cloud_delete_after_upload, such a photo is deleted instead of moved.
 
-It is started by Backup_Files.py (which cron already runs), as its own
-process with its own lock, so a slow upload never holds up the USB backup.
+When it uploads -- cloud_upload in mothbox_settings.csv picks the style:
+  BATCHES (or True, its old name)
+      Only in HI POWER mode (the HI switch, or hi_power_always), the mode that
+      runs wifi and stays awake. cloud_when: between_windows (default) uploads
+      while the box waits, dark, between capture windows; anytime also uploads
+      during them. Every cloud_interval minutes.
+  EACH_PHOTO
+      Right after each photo, in HI POWER -- or in Active, over a network cable
+      (Active switches only the wifi radio off). Photos go newest first, a few
+      at a time, so after an outage the latest photo still arrives first and the
+      backlog follows. The box still sleeps between windows; what is left when
+      it does (after a short last try, --final) carries on in the next window.
+
+It is started by Backup_Files.py (which cron already runs) and, for EACH_PHOTO,
+by TakePhoto.py. It is its own process with its own lock, so a slow upload never
+holds up the USB backup or a photo, and only one upload runs at a time.
 The connection comes from the cloud_* settings (FTP, FTPS, SFTP, WebDAV, S3),
 or from an rclone.conf copied next to mothbox_settings.csv (any service
 rclone supports, e.g. Google Drive or Dropbox).
@@ -32,6 +40,9 @@ By hand:
     python3 Cloud_Backup.py --test   check the connection and upload one small
                                      test file (any mode, needs internet)
     python3 Cloud_Backup.py --now    upload now, ignoring the interval
+
+By the firmware: --photo (TakePhoto.py, after a photo) and --final
+(Scheduler.py, EACH_PHOTO, just before the box powers off).
 """
 import csv
 import json
@@ -65,14 +76,22 @@ except Exception:                       # module missing -> old layout, still ru
 
 LEDGER = STATE_ROOT / "cloud_confirmed.txt"       # photos the server is proven to have
 LAST_ATTEMPT = STATE_ROOT / "last_cloud_upload.txt"
+LAST_LOGS = STATE_ROOT / "last_cloud_logs.txt"    # EACH_PHOTO: when the logs and status last went up
 STATUS_FILE = STATE_ROOT / "cloud_status.json"
 RCLONE_CONF_BOOT = BOOT_CUSTOM / "rclone.conf"    # where people put it
 RCLONE_CONF = STATE_ROOT / "rclone.conf"          # the copy rclone uses (it may rewrite tokens; never on FAT)
 CLOUD_LOCK = "/run/mothbox_cloud.lock"
 BACKUP_LOCK = "/run/mothbox_backup.lock"          # Backup_Files.py's; held only while moving photos
 
-MIN_AGE_S = 120               # a photo this new may still be being written
+PART_SUFFIX = ".part"         # a photo still being written (capture_yuv.write_atomically renames it when done)
 INTERVAL_DEFAULT, INTERVAL_MIN, INTERVAL_MAX = 60, 10, 1440
+OFF, BATCHES, EACH_PHOTO = "OFF", "BATCHES", "EACH_PHOTO"    # cloud_upload
+RETRY_MIN = 5                 # EACH_PHOTO: cron looks for unsent photos this often (each new photo does too)
+LOGS_EVERY_MIN = 60           # EACH_PHOTO: logs and the status file go up this often, and at the end of a window
+ROUND_LIMIT_S = 600           # EACH_PHOTO: one round; rclone does not always notice a dead connection
+BATCH_LIMIT_S = 6 * 3600      # BATCHES: the whole run
+FINAL_LIMIT_S = 240           # --final, all of it (Scheduler.FINAL_UPLOAD_TIMEOUT_S is the backstop)
+CAMERA_WAIT_S = 180           # 1 GB Pi: longest wait for a photo in progress (TakePhoto gives up at 150 s)
 REMOTE_NAME = "MOTHBOX"       # the remote built from the cloud_* settings
 TRUE_WORDS = ("true", "1", "yes", "on")
 
@@ -132,15 +151,45 @@ def normalize_service(value):
     return v
 
 
+def upload_style(value):
+    """The cloud_upload setting: OFF, BATCHES or EACH_PHOTO. True and False (its
+    original values) mean BATCHES and OFF. Anything unknown is OFF."""
+    v = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
+    if v in ("BATCHES", "BATCH") or v.lower() in TRUE_WORDS:
+        return BATCHES
+    if v in ("EACH_PHOTO", "EACHPHOTO"):
+        return EACH_PHOTO
+    return OFF
+
+
+def upload_style_known(value):
+    v = str(value or "").strip().lower()
+    return upload_style(value) != OFF or v in ("", "off", "false", "0", "no", "none")
+
+
+def style_runs_in(style, mode):
+    """Does this upload style run in this mode? HI POWER runs both. Active keeps
+    the wifi off and sleeps between windows, so only EACH_PHOTO is any use there."""
+    if mode == "HI_POW":
+        return style in (BATCHES, EACH_PHOTO)
+    return mode == "ACTIVE" and style == EACH_PHOTO
+
+
 def cloud_config(settings):
     try:
         interval = int(str(settings.get("cloud_interval", INTERVAL_DEFAULT)).strip() or INTERVAL_DEFAULT)
     except ValueError:
         interval = INTERVAL_DEFAULT
     interval = min(max(interval, INTERVAL_MIN), INTERVAL_MAX)
+    style = upload_style(settings.get("cloud_upload"))
     when = str(settings.get("cloud_when", "")).strip().lower()
+    when = "anytime" if when == "anytime" else "between_windows"
+    if style == EACH_PHOTO:
+        interval, when = RETRY_MIN, "anytime"       # cloud_interval and cloud_when are for BATCHES
     return {
-        "enabled": is_true(settings.get("cloud_upload")),
+        "style": style,
+        "enabled": style != OFF,
+        "delete": is_true(settings.get("cloud_delete_after_upload")),
         "service": normalize_service(settings.get("cloud_service")),
         "url": settings.get("cloud_url", "").strip(),
         "folder": settings.get("cloud_bucket", "").strip().strip("/"),
@@ -150,7 +199,7 @@ def cloud_config(settings):
         "key": settings.get("cloud_api_key", "").strip(),
         "secret": settings.get("cloud_api_secret", "").strip(),
         "interval_min": interval,
-        "when": "anytime" if when == "anytime" else "between_windows",
+        "when": when,
         "bwlimit": settings.get("cloud_bwlimit", "").strip(),
     }
 
@@ -188,11 +237,27 @@ def safety_bytes():
 
 def cloud_needed(settings=None, mode=None):
     """Is the cloud one of this box's backups right now? Then photos wait in
-    photos/ for it as well as for the USB drive. Only in HI POWER: in any other
-    mode nothing would ever upload them."""
+    photos/ for it as well as for the USB drive. Only in the modes this upload
+    style runs in: in any other, nothing would ever upload them."""
     settings = read_settings() if settings is None else settings
     mode = box_mode() if mode is None else mode
-    return is_true(settings.get("cloud_upload")) and mode == "HI_POW"
+    return style_runs_in(upload_style(settings.get("cloud_upload")), mode)
+
+
+def has_network(route_file="/proc/net/route"):
+    """Is there a default route, i.e. any way out to the internet?"""
+    try:
+        with open(route_file) as f:
+            rows = [line.split() for line in f][1:]
+    except OSError:
+        return True                         # can't tell: let rclone find out
+    return any(len(c) > 7 and c[1] == "00000000" and c[7] == "00000000" for c in rows)
+
+
+def offline(mode):
+    """In Active the only network is a cable: with none plugged in, don't spend
+    battery on rclone's timeouts after every photo."""
+    return mode == "ACTIVE" and not has_network()
 
 
 # ---------------------------------------------------------------------------
@@ -263,19 +328,19 @@ def in_cloud(ledger, photos_root, file_path):
         return False
 
 
-def ready_photos(photos_root, now=None, min_age_s=MIN_AGE_S):
-    """{relative path: (size, mtime)} for photos old enough to be finished."""
-    now = time.time() if now is None else now
+def ready_photos(photos_root):
+    """{relative path: (size, mtime)} of every finished photo. TakePhoto.py writes
+    <name>.part and renames it, so a file with its final name is complete."""
     out = {}
     for root, _dirs, files in os.walk(str(photos_root)):
         for name in files:
+            if name.endswith(PART_SUFFIX):
+                continue
             p = os.path.join(root, name)
             try:
-                size, mtime = file_key(p)
+                out[os.path.relpath(p, str(photos_root))] = file_key(p)
             except OSError:
                 continue
-            if now - mtime >= min_age_s:
-                out[os.path.relpath(p, str(photos_root))] = (size, mtime)
     return out
 
 
@@ -412,8 +477,35 @@ def rclone_obscure(password):
     return r.stdout.strip()
 
 
+def low_ram():
+    """A 1 GB Pi: the camera needs most of its memory (see capture_yuv.py)."""
+    try:
+        import capture_yuv
+        ram = capture_yuv.ram_mb()
+        return ram is not None and ram < capture_yuv.LOW_RAM_MB
+    except Exception:
+        return False
+
+
+def transfer_flags(cfg, state, small):
+    """
+    (files at once, rclone flags) for uploading photos. Several at once is what
+    fills a high-latency link such as Starlink, where one connection can't.
+    Not more than 4: some SFTP/FTP servers limit connections. On a 1 GB Pi
+    (small) while the camera may run, one at a time with no read buffer.
+    """
+    n, extra = 4, []
+    if small:
+        camera = state == "active" or (cfg["style"] == BATCHES and cfg["when"] == "anytime")
+        n, extra = (1, ["--buffer-size", "0"]) if camera else (2, [])
+    return n, ["--transfers", str(n), "--checkers", "4", "--order-by", "modtime,descending",
+               "--s3-no-check-bucket"] + extra
+
+
 def common_flags(cfg):
-    flags = ["--contimeout", "20s", "--timeout", "2m", "--retries", "3", "--low-level-retries", "10",
+    # EACH_PHOTO tries again within minutes anyway; BATCHES maybe an hour later.
+    retries = "1" if cfg.get("style") == EACH_PHOTO else "3"
+    flags = ["--contimeout", "30s", "--timeout", "2m", "--retries", retries, "--low-level-retries", "10",
              "--stats", "5m", "--stats-one-line", "--stats-log-level", "NOTICE"]
     if cfg.get("bwlimit"):
         flags += ["--bwlimit", cfg["bwlimit"]]
@@ -430,19 +522,35 @@ def low_priority(cmd):
     return pre + cmd
 
 
-def run_rclone(args, env, should_stop=None, timeout_s=6 * 3600):
-    """Run one rclone command, its output going to our log. Stops it early when
-    should_stop() says so (a capture window opening). Returns the exit code,
-    or None if it was stopped."""
+def _first_to_go():
+    """If memory runs out, Linux kills the upload (it is only tried again), never the camera."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("1000")
+    except OSError:
+        pass
+
+
+def run_rclone(args, env, should_stop=None, timeout_s=BATCH_LIMIT_S, text=None):
+    """Run one rclone command, its output going to our log; `text` is its input.
+    Stops it early when should_stop() says so (a capture window opening).
+    Returns the exit code, or None if it was stopped."""
     full_env = dict(os.environ, **env)
-    p = subprocess.Popen(low_priority(["rclone"] + args), env=full_env, stdin=subprocess.DEVNULL)
-    deadline = time.time() + timeout_s
+    p = subprocess.Popen(low_priority(["rclone"] + args), env=full_env, preexec_fn=_first_to_go,
+                         stdin=subprocess.DEVNULL if text is None else subprocess.PIPE)
+    if text is not None:
+        try:
+            p.stdin.write(text.encode("utf-8"))
+            p.stdin.close()
+        except OSError:
+            pass                            # it already gave up; the exit code says so
+    deadline = time.monotonic() + timeout_s
     while True:
         try:
-            return p.wait(timeout=10)
+            return p.wait(timeout=min(10, max(0.1, deadline - time.monotonic())))
         except subprocess.TimeoutExpired:
             pass
-        if (should_stop and should_stop()) or time.time() > deadline:
+        if (should_stop and should_stop()) or time.monotonic() >= deadline:
             p.terminate()
             try:
                 p.wait(timeout=30)
@@ -487,10 +595,11 @@ def on_usb(usb_roots, rel, size):
     return False
 
 
-def move_confirmed(ledger, photos_root, backedup_root, usb_roots, storage_low):
-    """Move the photos the server has from photos/ to photos_backedup/, if the
-    USB drive (when one is plugged in) has them too. Returns (moved, waiting
-    for USB) and drops moved or vanished photos from the ledger."""
+def move_confirmed(ledger, photos_root, backedup_root, usb_roots, storage_low, delete=False):
+    """Move the photos the server has from photos/ to photos_backedup/ -- or
+    delete them (cloud_delete_after_upload) -- if the USB drive (when one is
+    plugged in) has them too. Returns (moved or deleted, waiting for USB) and
+    drops those and vanished photos from the ledger."""
     moved = waiting = 0
     for rel in sorted(ledger):
         src = os.path.join(str(photos_root), rel)
@@ -504,9 +613,12 @@ def move_confirmed(ledger, photos_root, backedup_root, usb_roots, storage_low):
         if not may_leave_photos(True, True, bool(usb_roots), on_usb(usb_roots, rel, size), storage_low):
             waiting += 1
             continue
-        dest = os.path.join(str(backedup_root), rel)
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.move(src, dest)
+        if delete:
+            os.remove(src)
+        else:
+            dest = os.path.join(str(backedup_root), rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.move(src, dest)
         del ledger[rel]
         moved += 1
     return moved, waiting
@@ -575,22 +687,25 @@ def software_version():
 # ---------------------------------------------------------------------------
 # Starting it (from Backup_Files.py)
 # ---------------------------------------------------------------------------
-def attempt_due(interval_min, now=None):
+def attempt_due(interval_min, now=None, path=None):
     now = time.time() if now is None else now
     try:
-        last = float(Path(LAST_ATTEMPT).read_text().strip())
+        last = float(Path(LAST_ATTEMPT if path is None else path).read_text().strip())
     except (OSError, ValueError):
         return True
-    return (now - last) / 60.0 >= interval_min - 0.55
+    elapsed_min = (now - last) / 60.0
+    # In the future: the clock was set back since. Waiting for it could take years.
+    return elapsed_min < -1 or elapsed_min >= interval_min - 0.55
 
 
-def record_attempt():
+def record_attempt(path=None):
+    path = LAST_ATTEMPT if path is None else path
     try:
         ensure_state_dir()
-        tmp = str(LAST_ATTEMPT) + ".tmp"
+        tmp = str(path) + ".tmp"
         with open(tmp, "w") as f:
             f.write(str(time.time()))
-        os.replace(tmp, LAST_ATTEMPT)
+        os.replace(tmp, path)
     except OSError as e:
         log(f"could not record the upload time ({e})")
 
@@ -604,6 +719,23 @@ def launch_if_enabled(now=False):
     cfg = cloud_config(settings)
     if not now and not attempt_due(cfg["interval_min"]):
         return False
+    if not _launch(cfg, ["--now"] if now else []):
+        return False
+    print("[Backup] cloud upload started in the background (see logs/Cloud_log.txt)")
+    return True
+
+
+def launch_after_photo():
+    """Called by TakePhoto.py when a photo is saved. Starts an upload of it in
+    the background with EACH_PHOTO; costs nothing otherwise."""
+    settings = read_settings()
+    cfg = cloud_config(settings)
+    return cfg["style"] == EACH_PHOTO and cloud_needed(settings) and _launch(cfg, ["--photo"])
+
+
+def _launch(cfg, args):
+    if offline(box_mode()):
+        return False
     try:
         import session
         if not when_allows(cfg["when"], session.read_state()):
@@ -613,10 +745,9 @@ def launch_if_enabled(now=False):
     script = os.path.abspath(__file__)
     LOGS.mkdir(parents=True, exist_ok=True)
     with open(LOG_FILE, "a") as out:
-        subprocess.Popen(["python3", script] + (["--now"] if now else []),
+        subprocess.Popen(["python3", script] + args,
                          stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          start_new_session=True)
-    print("[Backup] cloud upload started in the background (see logs/Cloud_log.txt)")
     return True
 
 
@@ -681,23 +812,131 @@ def run_test(cfg, name):
     return 0
 
 
-def upload(cfg, name, now_flag=False):
+def drop_lock(lock):
+    if hasattr(lock, "close"):              # True when the lock file could not be opened
+        lock.close()
+
+
+def upload(cfg, name, now_flag=False, photo=False, final=False):
     import session
 
     if not cfg["enabled"]:
         log("cloud_upload is off.")
         return 0
+    each = cfg["style"] == EACH_PHOTO
+    if final and not each:
+        return 0
     mode = box_mode()
-    if mode != "HI_POW":
-        log(f"not uploading: the box is in {mode or 'an unknown'} mode; uploads need HI POWER "
-            f"(the HI switch, or hi_power_always).")
+    if not style_runs_in(cfg["style"], mode):
+        log(f"not uploading: the box is in {mode or 'an unknown'} mode; " +
+            ("EACH_PHOTO uploads need Active or HI POWER." if each else
+             "BATCHES need HI POWER (the HI switch, or hi_power_always)."))
         return 0
     state = session.read_state()
-    if not when_allows(cfg["when"], state):
+    if not final and not when_allows(cfg["when"], state):
         log(f"not uploading now: session is '{state}', cloud_when is {cfg['when']}.")
         return 0
-    if not now_flag and not attempt_due(cfg["interval_min"]):
+    if offline(mode):
+        log("no network (is the cable plugged in?) -- the photos wait in photos/.")
         return 0
+    if not (now_flag or photo or final) and not attempt_due(cfg["interval_min"]):
+        return 0
+    if each:
+        return upload_each(cfg, name, final=final, send_logs=now_flag or final)
+    return upload_batch(cfg, name)
+
+
+def not_uploaded(ledger):
+    """{relative path: (size, mtime)} of the photos the server is not proven to have."""
+    return {rel: key for rel, key in ready_photos(PHOTOS).items() if ledger.get(rel) != key}
+
+
+def copy_photos(rels, photos_dest, flags, env, always_check, should_stop=None, limit_s=BATCH_LIMIT_S,
+                check_limit_s=3600):
+    """Upload these photos. Returns (the ones proven to be on the server, rclone copy's exit code)."""
+    ensure_state_dir()
+    list_path = STATE_ROOT / "cloud_upload_list.txt"
+    match_path = STATE_ROOT / "cloud_upload_matched.txt"
+    list_path.write_text("".join(rel + "\n" for rel in rels), encoding="utf-8")
+    code = run_rclone(["copy", str(PHOTOS), photos_dest, "--files-from-raw", str(list_path), "--no-traverse"] + flags,
+                      env, should_stop=should_stop, timeout_s=limit_s)
+    if code == 0 and not always_check:
+        # rclone copy compares every file with the original after sending it. A
+        # separate check could wrongly miss one the server has already fetched.
+        return set(rels), code
+    try:
+        match_path.unlink()
+    except OSError:
+        pass
+    run_rclone(["check", str(PHOTOS), photos_dest, "--one-way", "--files-from-raw", str(list_path),
+                "--match", str(match_path)] + flags, env, timeout_s=check_limit_s)
+    try:
+        matched = {l.strip("\n") for l in match_path.read_text(encoding="utf-8").splitlines() if l.strip()}
+    except OSError:
+        matched = set()
+    return matched, code
+
+
+def confirm(ledger, sent, arrived):
+    """Enter the photos that arrived in the ledger -- unless the file changed (or
+    went) while it was being sent. Returns how many."""
+    count = 0
+    for rel in arrived:
+        if rel not in sent:
+            continue
+        try:
+            if file_key(PHOTOS / rel) != sent[rel]:
+                continue
+        except OSError:
+            continue
+        ledger[rel] = sent[rel]
+        count += 1
+    write_ledger(ledger)
+    return count
+
+
+def clear_confirmed(cfg, name, ledger, wait_s):
+    """Move (or delete) what is proven, under Backup_Files.py's lock so the two
+    never move the same photo. Returns (moved or deleted, waiting for USB)."""
+    import session
+    storage_low = free_bytes() < safety_bytes()
+    backup_lock = take_lock(BACKUP_LOCK, wait_s=wait_s)
+    if backup_lock is None:
+        log("the USB backup is busy -- clearing confirmed photos next time.")
+        return 0, 0
+    try:
+        moved, waiting_usb = move_confirmed(ledger, PHOTOS, BACKEDUP, usb_backup_roots(name), storage_low,
+                                            delete=cfg["delete"])
+        write_ledger(ledger)
+        if session.read_state() != session.ACTIVE:
+            remove_empty_dirs(PHOTOS)       # never in a window: TakePhoto.py may be about to save into one
+        if moved:
+            log(f"deleted {moved} confirmed photo(s) from the SD card." if cfg["delete"] else
+                f"moved {moved} confirmed photo(s) to photos_backedup.")
+        if waiting_usb:
+            log(f"{waiting_usb} photo(s) are on the server but waiting for the USB backup too.")
+        if free_bytes() < safety_bytes():
+            purge_backedup_until(BACKEDUP, safety_bytes())
+    finally:
+        drop_lock(backup_lock)
+    return moved, waiting_usb
+
+
+def box_status_fields(cfg, name, uploaded, moved):
+    return dict(name=name, version=software_version(), uploaded=uploaded, moved=moved,
+                photos_waiting=len(ready_photos(PHOTOS)), free_gb=round(free_bytes() / 1e9, 2),
+                service=cfg["service"])
+
+
+def send_status(status, root, name, flags, env, timeout_s=300):
+    if run_rclone(["rcat", rjoin(root, f"status_{name}.json")] + flags, env, timeout_s=timeout_s,
+                  text=json.dumps(status, indent=1)) != 0:
+        log("could not upload the status file.")
+
+
+# --- BATCHES: everything that is waiting, in one go ---------------------------
+def upload_batch(cfg, name):
+    import session
     lock = take_lock(CLOUD_LOCK)
     if lock is None:
         log("another upload is still running -- skipping this one.")
@@ -726,74 +965,134 @@ def upload(cfg, name, now_flag=False):
         return 1
 
     ledger = read_ledger()
-    ready = ready_photos(PHOTOS)
-    todo = {rel: key for rel, key in ready.items() if ledger.get(rel) != key}
+    todo = not_uploaded(ledger)
     uploaded = 0
     stopped = False
     if todo:
-        ensure_state_dir()
-        list_path = STATE_ROOT / "cloud_upload_list.txt"
-        match_path = STATE_ROOT / "cloud_upload_matched.txt"
-        list_path.write_text("".join(rel + "\n" for rel in sorted(todo)), encoding="utf-8")
         log(f"{len(todo)} photo(s) to upload ({sum(k[0] for k in todo.values()) / 1e9:.2f} GB)")
-        code = run_rclone(["copy", str(PHOTOS), photos_dest, "--files-from-raw", str(list_path),
-                           "--no-traverse", "--transfers", "2", "--checkers", "4"] + flags,
-                          env, should_stop=window_opened)
+        _n, tuning = transfer_flags(cfg, session.read_state(), low_ram())
+        arrived, code = copy_photos(sorted(todo), photos_dest, tuning + flags, env, always_check=True,
+                                    should_stop=window_opened)
         if code is None:
             stopped = True
             log("a capture window opened (or the upload ran too long) -- stopped; it carries on next time.")
         elif code != 0:
             log(f"rclone copy exit {code}: some photos did not upload; they are tried again next time.")
-        # Whatever happened, prove what arrived. Only proven photos may move.
-        try:
-            match_path.unlink()
-        except OSError:
-            pass
-        run_rclone(["check", str(PHOTOS), photos_dest, "--one-way", "--files-from-raw", str(list_path),
-                    "--match", str(match_path)] + flags, env, timeout_s=3600)
-        try:
-            matched = [l.strip("\n") for l in match_path.read_text(encoding="utf-8").splitlines() if l.strip()]
-        except OSError:
-            matched = []
-        for rel in matched:
-            if rel in todo:
-                ledger[rel] = todo[rel]
-                uploaded += 1
-        write_ledger(ledger)
+        uploaded = confirm(ledger, todo, arrived)
         log(f"{uploaded} of {len(todo)} photo(s) confirmed on the server.")
     else:
         log("no new photos to upload.")
 
     if not stopped:
         run_rclone(["copy", str(LOGS), logs_dest] + flags, env, timeout_s=1800)
-
-    # Move what is proven, under Backup_Files.py's lock so the two never move the same photo.
-    storage_low = free_bytes() < safety_bytes()
-    backup_lock = take_lock(BACKUP_LOCK, wait_s=300)
-    moved = waiting_usb = 0
-    if backup_lock is None:
-        log("the USB backup is busy -- moving confirmed photos next time.")
-    else:
-        moved, waiting_usb = move_confirmed(ledger, PHOTOS, BACKEDUP, usb_backup_roots(name), storage_low)
-        write_ledger(ledger)
-        remove_empty_dirs(PHOTOS)
-        if moved:
-            log(f"moved {moved} confirmed photo(s) to photos_backedup.")
-        if waiting_usb:
-            log(f"{waiting_usb} photo(s) are on the server but waiting for the USB backup too.")
-        if free_bytes() < safety_bytes():
-            purge_backedup_until(BACKEDUP, safety_bytes())
-
-    remaining = len(ready_photos(PHOTOS, min_age_s=0))
-    status = write_status(ok=not stopped, name=name, version=software_version(), uploaded=uploaded,
-                          moved=moved, photos_waiting=remaining, free_gb=round(free_bytes() / 1e9, 2),
-                          service=cfg["service"])
-    p = subprocess.run(["rclone", "rcat", rjoin(root, f"status_{name}.json")] + flags,
-                       env=dict(os.environ, **env), input=json.dumps(status, indent=1), text=True)
-    if p.returncode != 0:
-        log("could not upload the status file.")
+    moved, _waiting = clear_confirmed(cfg, name, ledger, wait_s=300)
+    status = write_status(ok=not stopped, **box_status_fields(cfg, name, uploaded, moved))
+    send_status(status, root, name, flags, env)
     log("--- upload done")
     return 0
+
+
+# --- EACH_PHOTO: the newest few, look again, and so on until none are left ----
+def photo_in_progress():
+    """Is TakePhoto.py running? (Never by trying its lock: that could make it skip a photo.)"""
+    return subprocess.run(["pgrep", "-f", "Mothbox/TakePhoto.py"], capture_output=True).returncode == 0
+
+
+def wait_for_camera(max_s=CAMERA_WAIT_S):
+    deadline = time.monotonic() + max_s
+    while photo_in_progress() and time.monotonic() < deadline:
+        time.sleep(2)
+
+
+def upload_each(cfg, name, final=False, send_logs=False):
+    end = time.monotonic() + FINAL_LIMIT_S if final else None
+
+    def left(limit_s):
+        """This step's time limit: --final shares one limit between all its steps."""
+        return limit_s if end is None else max(0, min(limit_s, end - time.monotonic()))
+
+    lock = take_lock(CLOUD_LOCK, wait_s=left(FINAL_LIMIT_S) if final else 0)
+    if lock is None:
+        log("another upload is still running" + (" -- out of time." if final else "; it will take this photo too."))
+        return 0
+    record_attempt()
+    root, env, problem = prepare_remote(cfg)
+    if problem:
+        log(f"cannot upload: {problem}")
+        write_status(ok=False, error=problem)
+        return 1
+
+    while True:
+        ok = _upload_each_locked(cfg, name, root, env, final, send_logs, left)
+        drop_lock(lock)
+        # A photo saved in the last moments found the lock taken and gave up: look once more.
+        if final or not ok or not _may_go_on(final, left) or not not_uploaded(read_ledger()):
+            return 0 if ok else 1
+        lock = take_lock(CLOUD_LOCK)
+        if lock is None:
+            return 0                        # a newer upload has taken over
+
+
+def _may_go_on(final, left):
+    import session
+    return left(ROUND_LIMIT_S) > 5 if final else when_allows("anytime", session.read_state())
+
+
+def _upload_each_locked(cfg, name, root, env, final, send_logs, left):
+    """Everything there is to upload, newest first. False if some of it did not get through."""
+    import session
+    flags = common_flags(cfg)
+    photos_dest = rjoin(root, f"photos_backup_{name}")
+    ledger = read_ledger()
+    small = low_ram()
+    uploaded = moved = empty_rounds = 0
+    failed = set()                          # not tried again this run, so one bad file can't hold up the rest
+    ok = True
+
+    def waiting():
+        return {rel: key for rel, key in not_uploaded(ledger).items() if rel not in failed}
+
+    while _may_go_on(final, left):
+        if not waiting():
+            break
+        state = session.read_state()
+        if small and state == session.ACTIVE:
+            wait_for_camera()               # 1 GB Pi: don't start an upload on top of a photo
+            state = session.read_state()
+        todo = waiting()                    # again: the photo just taken goes first
+        if not todo:
+            break
+        count, tuning = transfer_flags(cfg, state, small)
+        newest = sorted(todo, key=lambda rel: (todo[rel][1], rel), reverse=True)[:count]
+        started = time.monotonic()
+        arrived, code = copy_photos(newest, photos_dest, tuning + flags, env, always_check=False,
+                                    limit_s=left(ROUND_LIMIT_S), check_limit_s=left(120))
+        got = confirm(ledger, todo, arrived)
+        uploaded += got
+        log(f"{got} of {len(newest)} photo(s) uploaded in {time.monotonic() - started:.0f}s; "
+            f"{len(todo) - got} still to go.")
+        failed.update(rel for rel in newest if ledger.get(rel) != todo[rel])
+        moved += clear_confirmed(cfg, name, ledger, wait_s=0)[0]
+        empty_rounds = 0 if got else empty_rounds + 1
+        if empty_rounds == 2:
+            why = "it took too long" if code is None else f"rclone exit {code}"
+            log(f"nothing gets through ({why}): no internet, or wrong settings? The photos wait in photos/.")
+            break
+    if failed:
+        ok = False                          # tried again after the next photo, or within minutes
+    moved += clear_confirmed(cfg, name, ledger, wait_s=left(30))[0]
+
+    fields = box_status_fields(cfg, name, uploaded, moved)
+    if not ok:
+        fields["error"] = f"{len(failed)} photo(s) did not upload (no internet, or wrong settings?)"
+    status = write_status(ok=ok, **fields)
+    if empty_rounds:
+        return False                        # the server can't be reached: the logs can't go either
+    if (send_logs or attempt_due(LOGS_EVERY_MIN, path=LAST_LOGS)) and left(300) > 5:
+        send_status(status, root, name, flags, env, timeout_s=left(60))
+        if run_rclone(["copy", str(LOGS), rjoin(root, f"logs_{name}")] + flags, env, timeout_s=left(300)) == 0:
+            record_attempt(LAST_LOGS)
+    return ok
 
 
 def main(argv):
@@ -802,7 +1101,9 @@ def main(argv):
     name = box_name()
     if "--test" in argv:
         return run_test(cfg, name)
-    return upload(cfg, name, now_flag="--now" in argv)
+    if not upload_style_known(settings.get("cloud_upload")):
+        log(f"cloud_upload '{settings.get('cloud_upload')}' is not OFF, BATCHES or EACH_PHOTO -- treating it as OFF.")
+    return upload(cfg, name, now_flag="--now" in argv, photo="--photo" in argv, final="--final" in argv)
 
 
 if __name__ == "__main__":

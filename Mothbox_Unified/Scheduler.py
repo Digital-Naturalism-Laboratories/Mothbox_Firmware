@@ -73,6 +73,7 @@ from firstboot_guard import wait_for_firstboot_settle, filesystem_needs_expansio
 import schedule_core
 import clock_battery
 import net_info
+import Cloud_Backup
 
 # Hardware abstraction (Mothbox Pro PCB vs DIY relay build) -- alongside too
 try:
@@ -528,7 +529,7 @@ SETTING_DEFAULTS = {
     "rtc_battery":  None,   # None = row missing: leave charging as config.txt set it
     "hi_power_always": False,  # Active runs as HI POWER (for a DIY, which has no HI switch)
     "gps": False,              # a GPS module is installed: read it at boot (else skip, ~10 s saved)
-    "cloud_upload": False,     # Cloud_Backup.py uploads photos (HI POWER only)
+    "cloud_upload": "OFF",     # OFF | BATCHES (HI POWER only) | EACH_PHOTO (Active too): see Cloud_Backup.py
     "web_config": "DEBUG",     # WEB_CONFIG: which modes run the web app (net_info.web_app_enabled)
 }
 
@@ -653,7 +654,9 @@ def load_settings(filename):
                 elif setting == "gps":
                     result["gps"] = value.strip().lower() in ("true", "1", "yes", "on")
                 elif setting == "cloud_upload":
-                    result["cloud_upload"] = value.strip().lower() in ("true", "1", "yes", "on")
+                    result["cloud_upload"] = Cloud_Backup.upload_style(value)
+                    if not Cloud_Backup.upload_style_known(value):
+                        print(f"WARNING: cloud_upload '{value.strip()}' is not OFF, BATCHES or EACH_PHOTO -- using OFF")
                 elif setting == "web_pin":
                     # The phone-config web app's optional PIN: read only by web_config.py.
                     pass
@@ -760,6 +763,7 @@ def get_control_values(filename):
 # End-of-session final backup
 # ---------------------------------------------------------------------------
 FINAL_BACKUP_TIMEOUT_S    = 15 * 60  # hard cap: a wedged USB drive must not keep the box awake all night
+FINAL_UPLOAD_TIMEOUT_S    = 300      # hard cap on the last cloud upload (it stops itself at Cloud_Backup.FINAL_LIMIT_S)
 TAKEPHOTO_DRAIN_TIMEOUT_S = 120      # longest we wait for an in-flight capture to finish
 
 
@@ -841,6 +845,7 @@ def final_backup_before_shutdown():
       1. wait for an in-flight TakePhoto.py to finish  (partial-JPEG hazard)
       2. attract lights off                            (don't burn 12V while copying)
       3. Backup_Files.py --final                       (bypasses state check + throttle)
+      4. Cloud_Backup.py --final, with EACH_PHOTO      (the last photos, for a few minutes at most)
 
     Bounded by FINAL_BACKUP_TIMEOUT_S and covered by the shutdown deadman. A
     partial copy on the USB drive is simply overwritten next time (copy2 with
@@ -873,6 +878,29 @@ def final_backup_before_shutdown():
                  f"Unbacked photos stay in photos/; shutting down to protect the battery.")
     except Exception as e:
         log_warn(f"Final backup step failed: {e} -- continuing shutdown.")
+
+    final_upload_before_shutdown()
+
+
+def final_upload_before_shutdown():
+    """
+    cloud_upload EACH_PHOTO: the window's last photos, and as much of a backlog
+    as fits in a few minutes. What is left waits in photos/ for the next window.
+    BATCHES never gets here (HI POWER doesn't power off). Never raises.
+    """
+    if (settings or {}).get("cloud_upload") != Cloud_Backup.EACH_PHOTO:
+        return
+    try:
+        log_info(f"Uploading the last photos (at most {FINAL_UPLOAD_TIMEOUT_S}s, log: logs/Cloud_log.txt)...")
+        t0 = time.time()
+        with open("/home/pi/Desktop/Mothbox/logs/Cloud_log.txt", "a") as log_file:
+            subprocess.run(["python3", "/home/pi/Desktop/Mothbox/Cloud_Backup.py", "--final"],
+                           stdout=log_file, stderr=subprocess.STDOUT, timeout=FINAL_UPLOAD_TIMEOUT_S)
+        log_ok(f"Final upload finished after {time.time() - t0:.0f}s.")
+    except subprocess.TimeoutExpired:
+        log_warn(f"Final upload exceeded {FINAL_UPLOAD_TIMEOUT_S}s and was killed -- the rest waits for the next window.")
+    except Exception as e:
+        log_warn(f"Final upload failed: {e} -- continuing shutdown.")
 
 
 def start_background_backup():
@@ -1304,9 +1332,9 @@ def set_wakeup_alarm(epoch_time, record=True):
 
 # Must exceed the WORST CASE of everything the shutdown path can legitimately
 # wait for, or the safety net becomes the fault: drain 120s + final backup 900s
-# + display 120s + diagnostics 180s + sleeps = 1325s (22.1 min). 1800s leaves
-# ~8 min of headroom. Keep this above that sum if any of those caps change.
-SHUTDOWN_DEADMAN_S = 1800   # 30 min
+# + final upload 300s + display 120s + diagnostics 180s + sleeps = 1625s (27.1 min).
+# 2100s leaves ~8 min of headroom. Keep this above that sum if any of those caps change.
+SHUTDOWN_DEADMAN_S = 2100   # 35 min
 
 def arm_shutdown_deadman(seconds=SHUTDOWN_DEADMAN_S):
     """
@@ -2392,12 +2420,16 @@ elif mode == "HI_POW":
 else:
     log_warn(f"Unrecognised mode: {mode}")
 
-if settings.get("cloud_upload"):
-    if mode == "HI_POW":
-        log_ok("Cloud upload is on -- Cloud_Backup.py uploads new photos (log: logs/Cloud_log.txt).")
+_style = settings.get("cloud_upload", Cloud_Backup.OFF)
+if _style != Cloud_Backup.OFF:
+    if Cloud_Backup.style_runs_in(_style, mode):
+        log_ok(f"Cloud upload is on ({_style}) -- Cloud_Backup.py uploads new photos (log: logs/Cloud_log.txt)."
+               + (" In Active mode it needs a network cable: the wifi is off." if mode == "ACTIVE" else ""))
+    elif _style == Cloud_Backup.BATCHES:
+        log_warn(f"Cloud upload is on (BATCHES), but the box is in {mode} mode: BATCHES only run in HI POWER "
+                 f"(the HI switch, or hi_power_always in the settings). EACH_PHOTO also runs in Active, over a cable.")
     else:
-        log_warn(f"Cloud upload is on, but the box is in {mode} mode: uploads only run in HI POWER "
-                 f"(the HI switch, or hi_power_always in the settings).")
+        log_info(f"Cloud upload is on (EACH_PHOTO), but not in {mode} mode.")
 
 
 

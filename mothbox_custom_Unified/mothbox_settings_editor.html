@@ -548,7 +548,7 @@
 
     <section>
       <h2>HI POWER</h2>
-      <p class="sechint">HI POWER keeps WiFi on and never sleeps between capture windows; lights and photos still follow the schedule. It is the mode cloud uploads run in.</p>
+      <p class="sechint">HI POWER keeps WiFi on and never sleeps between capture windows; lights and photos still follow the schedule. Cloud uploads in batches need it.</p>
       <div class="field">
         <label class="lbl" for="f-hi_power_always">HI POWER always on</label>
         <div class="seg" id="f-hi_power_always" data-key="hi_power_always"></div>
@@ -598,7 +598,8 @@
       <div class="field">
         <label class="lbl" for="f-cloud_upload">Upload to the cloud</label>
         <div class="seg" id="f-cloud_upload" data-key="cloud_upload"></div>
-        <p class="hint"><strong>Uploads only happen in HI POWER mode</strong>, the only mode that keeps WiFi on and stays awake: the HI switch on a Pro, or &ldquo;HI POWER always on&rdquo; above. The box also needs a WiFi network it knows (see WiFi), or another internet connection.</p>
+        <p class="hint"><strong>In batches:</strong> now and then, only in HI POWER mode (the HI switch on a Pro, or &ldquo;HI POWER always on&rdquo; above), over WiFi or a cable.</p>
+        <p class="hint"><strong>Each photo:</strong> right after it is taken, newest first; anything missed while offline follows by itself. Works in HI POWER, and in normal Active mode with a <strong>network cable</strong> plugged in: WiFi stays off and the box still sleeps between capture windows.</p>
       </div>
 
       <div class="msg warn" id="cloud-warn"><strong>Anyone holding the SD card can read these settings, password included.</strong> For storage like a Hetzner Storage Box, give each box (or project) its own sub-account restricted to one folder, so a stolen box can&rsquo;t reach your other data. Prefer SFTP or FTPS: plain FTP sends the password and photos unencrypted.</div>
@@ -660,9 +661,16 @@
       </div>
       </div>
 
+      <div class="field">
+        <label class="lbl" for="f-cloud_delete_after_upload">Delete photos after upload</label>
+        <div class="seg" id="f-cloud_delete_after_upload" data-key="cloud_delete_after_upload"></div>
+        <p class="hint">Yes: a photo is deleted from the SD card once the server is confirmed to have it (and the USB drive too, when one is plugged in). No: it is kept until the SD card runs low.</p>
+        <div class="msg warn" id="cloud-delete-warn" hidden><strong>Without a USB drive, the server then has the only copy of each photo.</strong> Test the upload before you rely on it.</div>
+      </div>
+
       <div class="twocol">
       <div>
-        <div class="field">
+        <div class="field" id="wrap-cloud_when">
           <label class="lbl" for="f-cloud_when">When to upload</label>
           <select id="f-cloud_when" data-key="cloud_when">
             <option value="between_windows">Between capture windows (recommended)</option>
@@ -670,7 +678,7 @@
           </select>
           <p class="hint">Between windows, uploads don&rsquo;t compete with the camera and lights (which matters on a 1&nbsp;GB Pi), and run by day when there is solar power. If your schedule never leaves a gap, choose &ldquo;Any time&rdquo;.</p>
         </div>
-        <div class="field">
+        <div class="field" id="wrap-cloud_interval">
           <label class="lbl" for="f-cloud_interval">Minutes between uploads</label>
           <input type="number" id="f-cloud_interval" data-key="cloud_interval" min="10" max="1440" step="1">
           <p class="hint">How often it tries (10&ndash;1440). An upload also starts as soon as each capture window ends.</p>
@@ -686,7 +694,7 @@
         </div>
         <div class="field">
           <label class="lbl">Testing it</label>
-          <p class="hint">With the box on WiFi (Debug mode is fine), run <code>python3 /home/pi/Desktop/Mothbox/Cloud_Backup.py --test</code>. It writes one small test file to the folder above. The upload log is <code>logs/Cloud_log.txt</code>.</p>
+          <p class="hint">With the box online (Debug mode is fine), run <code>python3 /home/pi/Desktop/Mothbox/Cloud_Backup.py --test</code>. It writes one small test file to the folder above. The upload log is <code>logs/Cloud_log.txt</code>.</p>
         </div>
       </div>
       </div>
@@ -903,7 +911,8 @@ const DEFAULTS = [
   ["wifissid", "examplessid", " wifi network to add: the Mothbox joins and saves it at its next Debug/Party/HI POWER start-up; then resets this to examplessid"],
   ["wifipass", "examplepass", " that network's password (required: open networks are not supported). Reset to examplepass once the network is saved"],
   ["hi_power_always", "False", " True runs the box in HI POWER (wifi on - never sleeps) whenever the Active switch is on - like a Pro with its HI switch on. For a Mothbox DIY - which has no HI switch. Uses much more battery"],
-  ["cloud_upload", "False", " True uploads new photos to the server below (with rclone). Only in HI POWER mode - and needs wifi or another internet connection"],
+  ["cloud_upload", "OFF", " cloud upload to the server below (with rclone): OFF - BATCHES (now and then; only in HI POWER mode) - or EACH_PHOTO (right after each photo; in HI POWER - or in Active with a network cable plugged in). True means BATCHES and False means OFF"],
+  ["cloud_delete_after_upload", "False", " cloud upload: True deletes a photo from the SD card once the server is confirmed to have it (and the USB drive too when one is plugged in). False (default) keeps it until the SD card runs low. Without a USB drive the server then has the only copy"],
   ["cloud_service", "", " cloud upload: how to connect: sftp - ftps - ftp - webdav - s3 - or rclone_conf (uses rclone.conf next to this file). Stored as plain text"],
   ["cloud_url", "", " cloud upload: the server (sftp/ftps/ftp: host name; webdav: full https address; s3: endpoint - blank for AWS). Stored as plain text"],
   ["cloud_bucket", "", " cloud upload: folder on the server (s3: bucket/folder; rclone_conf: optionally remote:folder). Stored as plain text"],
@@ -912,8 +921,8 @@ const DEFAULTS = [
   ["cloud_password", "", " cloud upload: password (sftp/ftps/ftp/webdav). Stored as plain text: anyone with the SD card can read it - so use a sub-account limited to one folder"],
   ["cloud_api_key", "", " cloud upload: S3 access key ID. Stored as plain text"],
   ["cloud_api_secret", "", " cloud upload: S3 secret access key. Stored as plain text"],
-  ["cloud_when", "between_windows", " cloud upload: between_windows (default: while the box waits - dark - between capture windows) or anytime"],
-  ["cloud_interval", "60", " cloud upload: minutes between upload attempts (10-1440). One also starts when each capture window ends"],
+  ["cloud_when", "between_windows", " cloud upload BATCHES only: between_windows (default: while the box waits - dark - between capture windows) or anytime"],
+  ["cloud_interval", "60", " cloud upload BATCHES only: minutes between upload attempts (10-1440). One also starts when each capture window ends"],
   ["cloud_bwlimit", "", " cloud upload: optional speed limit - e.g. 2M (megabytes per second). Blank for none"],
   ["WEB_CONFIG", "DEBUG", " web app (settings from a phone): OFF - DEBUG (default: only in Debug mode) - or DEBUG_HIPOWER (Debug and HI POWER). In HI POWER the box sits on a network for hours: only use DEBUG_HIPOWER on a network you trust"],
   ["photo_interval", "2", " time in minutes between each photo. Default is 2 minutes"],
@@ -930,7 +939,7 @@ const HANDLED = new Set(["autoname", "name", "timezone", "autoSystemTime", "manu
   "runtime", "weekday", "hour", "minute", "bat_voltage", "bat_Wh",
   "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "photo_interval",
   "backup_interval", "hardware", "gps", "rtc_battery", "second", "device_type",
-  "hi_power_always", "cloud_upload", "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG",
+  "hi_power_always", "cloud_upload", "cloud_delete_after_upload", "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG",
   "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
   "web_pin",      /* the web app's PIN: managed on the Mothbox's own PIN page; kept in the file, never shown or edited here */
   "cloud_token"   /* an early placeholder, never used: kept in old files, not shown */
@@ -1113,7 +1122,7 @@ function escapeHtml(s) {
  * ------------------------------------------------------------------ */
 function buildStaticControls() {
   /* boolean segmented controls */
-  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
+  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_delete_after_upload", "cloud_delete_after_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
     const box = $(id);
     box.innerHTML = "";
     [["True", "Yes"], ["False", "No"]].forEach(([val, label]) => {
@@ -1125,6 +1134,20 @@ function buildStaticControls() {
       box.appendChild(b);
     });
   });
+
+  /* cloud upload: a three-way choice */
+  {
+    const box = $("f-cloud_upload");
+    box.innerHTML = "";
+    [["OFF", "Off"], ["BATCHES", "In batches"], ["EACH_PHOTO", "Each photo"]].forEach(([val, label]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.dataset.val = val;
+      b.addEventListener("click", () => { setVal("cloud_upload", val); refresh(); });
+      box.appendChild(b);
+    });
+  }
 
   /* weekday checkboxes */
   const days = $("f-weekday");
@@ -1270,8 +1293,8 @@ function doRefresh(skipEl) {
   const errors = [];
 
   /* --- booleans --- */
-  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
-    const v = getVal(key);
+  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_delete_after_upload", "cloud_delete_after_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
+    const v = getVal(key) || (key === "cloud_delete_after_upload" ? "False" : "");   /* missing in older files */
     const on = isTrue(v);
     $(id).querySelectorAll("button").forEach((b) => {
       b.setAttribute("aria-pressed", String(b.dataset.val === (on ? "True" : "False")));
@@ -1280,6 +1303,15 @@ function doRefresh(skipEl) {
       errors.push(key + " must be True or False (found “" + v + "”).");
     }
   });
+
+  /* --- cloud upload style --- */
+  {
+    const style = cloudStyle(getVal("cloud_upload"));
+    $("f-cloud_upload").querySelectorAll("button").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.val === style));
+    });
+    if (!style) errors.push("cloud_upload must be OFF, BATCHES or EACH_PHOTO (found “" + getVal("cloud_upload") + "”).");
+  }
 
   /* --- simple text fields --- */
   setInput("f-name", getVal("name"), skipEl);
@@ -1477,6 +1509,15 @@ function doRefresh(skipEl) {
  * Cloud upload (read on the box by Cloud_Backup.py)
  * ------------------------------------------------------------------ */
 const CLOUD_SERVICES = ["sftp", "ftps", "ftp", "webdav", "s3", "rclone_conf"];
+/* The same reading as Cloud_Backup.upload_style: True and False are the setting's old values. "" = not understood. */
+function cloudStyle(v) {
+  const s = String(v || "").trim().toUpperCase().replace(/[- ]/g, "_");
+  if (["", "OFF", "FALSE", "0", "NO", "NONE"].includes(s)) return "OFF";
+  if (["BATCHES", "BATCH", "TRUE", "1", "YES", "ON"].includes(s)) return "BATCHES";
+  if (["EACH_PHOTO", "EACHPHOTO"].includes(s)) return "EACH_PHOTO";
+  return "";
+}
+
 /* The same reading as Cloud_Backup.normalize_service, so old free-text values still work. */
 function cloudService(v) {
   const s = String(v || "").trim().toLowerCase();
@@ -1515,7 +1556,8 @@ const CLOUD_FIELDS = {
 };
 const CLOUD_ALL_FIELDS = ["url", "bucket", "region", "user", "password", "api_key", "api_secret"];
 function cloudErrors() {
-  const on = isTrue(getVal("cloud_upload"));
+  const style = cloudStyle(getVal("cloud_upload"));
+  const on = style === "BATCHES" || style === "EACH_PHOTO";
   const svc = cloudService(getVal("cloud_service"));
   const spec = CLOUD_FIELDS[svc];
   setFieldEnabled($("cloud-fields"), on);
@@ -1528,6 +1570,10 @@ function cloudErrors() {
   $("f-cloud_url").placeholder = (spec && spec.urlPh) || "";
   $("lbl-cloud_bucket").textContent = (spec && spec.bucket) || "Folder on the server";
   $("cloud-service-hint").textContent = spec ? spec.hint : "";
+
+  /* when and how often only mean something for batches */
+  $("wrap-cloud_when").hidden = $("wrap-cloud_interval").hidden = style === "EACH_PHOTO";
+  $("cloud-delete-warn").hidden = !(on && isTrue(getVal("cloud_delete_after_upload")));
 
   const errs = [];
   const need = (field, label) => {
@@ -1548,7 +1594,7 @@ function cloudErrors() {
   }
 
   const iv = numOf(getVal("cloud_interval"));
-  fieldErr("e-cloud_interval", (hasRow("cloud_interval") || touched.has("cloud_interval")) &&
+  fieldErr("e-cloud_interval", style !== "EACH_PHOTO" && (hasRow("cloud_interval") || touched.has("cloud_interval")) &&
     (isNaN(iv) || !Number.isInteger(iv) || iv < 10 || iv > 1440) ? "Enter a whole number of minutes, 10 to 1440." : "", errs);
   const bw = getVal("cloud_bwlimit");
   fieldErr("e-cloud_bwlimit", bw && !/^\d+(\.\d+)?[kKmMgG]?$/.test(bw) ? "A number, optionally followed by k, M or G (e.g. 2M)." : "", errs);

@@ -180,6 +180,9 @@ def mem_report(label, environ=None, dmabuf="/sys/kernel/debug/dma_buf/bufinfo",
 
 
 def write_atomically(path, data):
+    # The uploader and the USB backup skip *.part, and remove night folders they
+    # have emptied -- so make sure this one is (still) there.
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".part"
     with open(tmp, "wb") as f:
         f.write(data)

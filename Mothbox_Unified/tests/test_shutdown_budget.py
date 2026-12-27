@@ -42,6 +42,7 @@ for n in ast.walk(tree):
 parts = {
     "wait for in-flight TakePhoto": consts["TAKEPHOTO_DRAIN_TIMEOUT_S"],
     "final backup":                 consts["FINAL_BACKUP_TIMEOUT_S"],
+    "final upload (EACH_PHOTO)":    consts["FINAL_UPLOAD_TIMEOUT_S"],
     "UpdateDisplay (run_helper)":   defaults["run_helper"],
     "Diagnostics (run_script)":     defaults["run_script"],
     "fixed sleeps":                 5,

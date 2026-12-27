@@ -72,6 +72,15 @@ What differs per board, all handled inside `mothbox_hw.py`:
 
 # Changelog
 
+## Unreleased -- cloud upload after each photo, without HI POWER
+- **`cloud_upload` is now `OFF`, `BATCHES` or `EACH_PHOTO`.** `True` and `False` still work, as `BATCHES` (what it did before) and `OFF`.
+- **`EACH_PHOTO`** uploads each photo right after it is taken, newest first, and catches up by itself after an outage. It also runs in normal Active mode over a network cable: WiFi stays off and the box still sleeps between windows. Before powering off, the box uploads for up to 4 more minutes.
+- **`cloud_delete_after_upload`** (off by default) deletes a photo from the SD card once the server is confirmed to have it, and the USB drive too when one is plugged in.
+- **Uploads suit slow, high-latency links (Starlink) better:** 4 photos at a time instead of 2. On a 1 GB Pi they stay small while the camera is in use. If memory runs out, the upload is stopped, never the camera.
+- **Photos are saved under a temporary `.part` name** until complete, on every box, so a half-written photo is never uploaded or backed up.
+- The shutdown deadman is now 35 minutes (was 30), to make room for the last upload.
+- See `Mothbox_Unified/CLOUD_UPLOAD.md`, also for what still needs testing on a real box.
+
 ## 6.2.1 -- web app: on/off setting, restart and shut down, test photo types, party show
 
 - **`WEB_CONFIG`** (Mothbox settings, "Web app"): `DEBUG` (default) runs the web app in Debug mode only, `DEBUG_HIPOWER` in Debug and HI POWER, `OFF` never. Party mode never runs it (6.2.0 ran it in Debug, Party and HI POWER). From Scripsi's review: a root web app on plain http with at most a PIN is too open for a box sitting on a shared network for hours.

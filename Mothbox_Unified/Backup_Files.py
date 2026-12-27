@@ -42,7 +42,7 @@ if not FINAL_BACKUP and not session.allows(session.BACKUPS):
 
 #######---- Cloud upload: its own program, with its own lock ------
 # Cloud_Backup.py uploads photos/ with rclone when cloud_upload is on and the
-# box is in HI POWER. It runs in the background so a slow upload never holds
+# box is in a mode it uploads in. It runs in the background so a slow upload never holds
 # up this USB backup; it returns at once when the upload is off or not due.
 try:
     import Cloud_Backup
@@ -458,7 +458,8 @@ def copy_folders_with_files(source_folder, target_folder):
             else:
                 # Copy the directory and its contents
                 try:
-                    shutil.copytree(source_path, target_path, dirs_exist_ok=True, copy_function=_copy_unless_same)
+                    shutil.copytree(source_path, target_path, dirs_exist_ok=True, copy_function=_copy_unless_same,
+                                    ignore=shutil.ignore_patterns("*.part"))      # still being written
                     print(f"Copied folder: {source_path} to {target_path}")
                 except Exception as e:
                     print(f"Error copying folder {source_path} to {target_path}: {e}")
@@ -593,11 +594,13 @@ def get_dir_size(dir_path):
   return total_size
 
 def snapshot_files(folder):
-    """Return the set of all file paths currently in folder (recursive)."""
+    """Return the set of all file paths currently in folder (recursive), except
+    photos TakePhoto.py is still writing (*.part)."""
     result = set()
     for root, dirs, files in os.walk(str(folder)):
         for f in files:
-            result.add(os.path.join(root, f))
+            if not f.endswith(".part"):
+                result.add(os.path.join(root, f))
     return result
 
 
@@ -800,8 +803,22 @@ if __name__ == "__main__":
                     files_to_move = files_to_move - waiting
                     if waiting:
                         print(f"{len(waiting)} photo(s) stay in photos/ until the cloud upload confirms them.")
+                    if Cloud_Backup.is_true(Cloud_Backup.read_settings().get("cloud_delete_after_upload")):
+                        # On the server and really on this drive too: no copy needed here.
+                        done = {f for f in files_to_move
+                                if Cloud_Backup.in_cloud(ledger, photos_folder, f)
+                                and Cloud_Backup.on_usb([external_backup_folder], os.path.relpath(f, str(photos_folder)),
+                                                        os.path.getsize(f))}
+                        for f in sorted(done):
+                            os.remove(f)
+                        files_to_move = files_to_move - done
+                        if done:
+                            print(f"Deleted {len(done)} photo(s) that are on the server and the USB drive.")
                 move_snapshot_files(files_to_move, photos_folder, backedup_photos_folder)
-                remove_empty_dirs(photos_folder)  # clean up empty dated subfolders left by move
+                if session.read_state() != session.ACTIVE:
+                    # clean up empty dated subfolders left by move -- but not in a
+                    # window, when TakePhoto.py may be about to save into one
+                    remove_empty_dirs(photos_folder)
                 print(f"Photos moved to internal backup folder: {backedup_photos_folder}")
             thingsworkedok = True
             if thingsworkedok:
