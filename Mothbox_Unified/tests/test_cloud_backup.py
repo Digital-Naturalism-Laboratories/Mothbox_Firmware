@@ -57,28 +57,50 @@ csv_path.write_text("﻿SETTING,VALUE,DETAILS\r\ncloud_upload, True ,x\r\ncloud_
                     "cloud_interval,5,x\r\ncloud_when,ANYTIME,x\r\n", encoding="utf-8")
 cfg = cb.cloud_config(cb.read_settings(csv_path))
 check("settings: Excel BOM and CRLF, values trimmed, interval kept to 10+",
-      (cfg["enabled"], cfg["service"], cfg["interval_min"], cfg["when"]), (True, "sftp", 10, "anytime"))
+      (cfg["enabled"], cfg["service"], cfg["interval_min"], cfg["when"]), (True, "sftp", 10, "batch_anytime"))
 d = cb.cloud_config({})
-check("defaults: off, every 60 min, between windows", (d["enabled"], d["interval_min"], d["when"], d["service"]),
-      (False, 60, "between_windows", ""))
+check("defaults: off, every 60 min, after the window", (d["enabled"], d["interval_min"], d["when"], d["service"]),
+      (False, 60, "batch_after_window", ""))
 check("old free-text services still read",
       [cb.normalize_service(v) for v in ("Amazon S3 (or S3-compatible)", "WebDAV", "rclone", "Nextcloud", "Antenna")],
       ["s3", "webdav", "rclone_conf", "webdav", "antenna"])
-check("cloud needed only in HI POWER", (cb.cloud_needed({"cloud_upload": "True"}, "HI_POW"),
-                                        cb.cloud_needed({"cloud_upload": "True"}, "ACTIVE"),
-                                        cb.cloud_needed({"cloud_upload": "False"}, "HI_POW")), (True, False, False))
-check("cloud_upload: the old True and False still mean what they did",
-      [cb.upload_style(v) for v in ("True", "yes", "1", "False", "", None, "off")],
-      ["BATCHES"] * 3 + ["OFF"] * 4)
-check("cloud_upload: the new values, spelling forgiven",
-      [cb.upload_style(v) for v in ("BATCHES", "each_photo", " Each-Photo ", "each photo")], ["BATCHES"] + ["EACH_PHOTO"] * 3)
-check("cloud_upload: a typo is OFF, and is reported", (cb.upload_style("EACH_FOTO"), cb.upload_style_known("EACH_FOTO"),
-      cb.upload_style_known("False"), cb.upload_style_known("EACH_PHOTO")), ("OFF", False, True, True))
-check("EACH_PHOTO: HI POWER and Active, no other mode",
-      [cb.cloud_needed({"cloud_upload": "EACH_PHOTO"}, m) for m in ("HI_POW", "ACTIVE", "DEBUG", "PARTY", "STANDBY", "")],
-      [True, True, False, False, False, False])
-each_cfg = cb.cloud_config({"cloud_upload": "EACH_PHOTO", "cloud_when": "between_windows", "cloud_interval": "900"})
-check("EACH_PHOTO ignores cloud_when and cloud_interval", (each_cfg["when"], each_cfg["interval_min"]), ("anytime", 5))
+check("cloud_upload: every value, old ones too, spelling forgiven",
+      [[cb.upload_where(v) for v in vs] for vs in (("off", "False", "0", "no", "", None), ("hi_power", "True", "yes", "1", "HI POWER", " Hi-Power "),
+                                                   ("active_wired", "ACTIVE_WIRED", "active wired", " Active-Wired "))],
+      [["off"] * 6, ["hi_power"] * 6, ["active_wired"] * 4])
+check("cloud_when: every value, old ones too, spelling forgiven",
+      [[cb.upload_when(v) for v in vs] for vs in (("each_photo", "Each Photo", "EACH-PHOTO"), ("batch_anytime", "anytime", "Batch Anytime"),
+                                                  ("batch_after_window", "between_windows", "", None))],
+      [["each_photo"] * 3, ["batch_anytime"] * 3, ["batch_after_window"] * 4])
+check("typos: off, and batch_after_window", [cb.upload_where(v) for v in ("active_wire", "EACH_PHOTO", "BATCHES")] + [cb.upload_when("each_foto")],
+      ["off"] * 3 + ["batch_after_window"])
+def warned(where, when=None):
+    """Which problems are reported, by the value that is used instead."""
+    return [w.rsplit("using ", 1)[1] for w in cb.settings_warnings({"cloud_upload": where, "cloud_when": when})]
+check("warnings: typos and the pair that can't work, nothing else",
+      [warned("active_wire"), warned("hi_power", "each_foto"), warned("active_wired", "batch_after_window"), warned("active_wired"),
+       warned("active_wired", "each_photo"), warned("active_wired", "batch_anytime"), warned("True", "between_windows"), warned("False", "x"), warned(None)],
+      [["off"], ["batch_after_window"], ["each_photo"], ["each_photo"], [], [], [], [], []])
+
+MODES = ("HI_POW", "ACTIVE", "DEBUG", "PARTY", "STANDBY", "")
+def modes(where):
+    return [m for m in MODES if cb.cloud_needed({"cloud_upload": where}, m)]
+check("which modes upload", [modes(w) for w in ("off", "hi_power", "active_wired")], [[], ["HI_POW"], ["HI_POW", "ACTIVE"]])
+def timing(where, when, interval="90"):
+    c = cb.cloud_config({"cloud_upload": where, "cloud_when": when, "cloud_interval": interval})
+    return c["when"], c["interval_min"]
+WHENS = ("each_photo", "batch_anytime", "batch_after_window")
+check("hi_power: every timing works, cloud_interval is for batches", [timing("hi_power", w) for w in WHENS],
+      [("each_photo", 5), ("batch_anytime", 90), ("batch_after_window", 90)])
+check("active_wired: after the window becomes each photo", [timing("active_wired", w) for w in WHENS],
+      [("each_photo", 5), ("batch_anytime", 90), ("each_photo", 5)])
+import session as _s
+STATES = (_s.BOOTING, _s.WAITING, _s.ACTIVE, _s.SHUTTING_DOWN, _s.DEBUG)
+def times(when):
+    return [s for s in STATES if cb.when_allows(cb.cloud_config({"cloud_upload": "True", "cloud_when": when})["when"], s)]
+check("True with an old cloud_when: the same modes and times as before",
+      (modes("True"), times("between_windows"), times("anytime")), (["HI_POW"], [_s.WAITING], [_s.WAITING, _s.ACTIVE]))
+each_cfg = cb.cloud_config({"cloud_upload": "active_wired", "cloud_when": "each_photo"})
 check("deleting is off unless asked for", (each_cfg["delete"], cb.cloud_config({"cloud_delete_after_upload": "True"})["delete"]),
       (False, True))
 
@@ -93,19 +115,12 @@ def routes(text):
 check("a network means a default route", (routes(HEAD), routes(HEAD + LAN), routes(HEAD + LAN + DEFAULT)), (False, False, True))
 
 # --- how it uploads -------------------------------------------------------------
-batch_cfg, any_cfg = cb.cloud_config({"cloud_upload": "True"}), cb.cloud_config({"cloud_upload": "True", "cloud_when": "anytime"})
-def tuned(cfg, state, small):
-    n, flags = cb.transfer_flags(cfg, state, small)
+def tuned(small, camera):
+    n, flags = cb.transfer_flags(small, camera)
     return n, flags[flags.index("--transfers") + 1], "--buffer-size" in flags
-check("4 photos at once, for either style", [tuned(c, s, False) for c in (each_cfg, batch_cfg) for s in ("active", "waiting")],
-      [(4, "4", False)] * 4)
-check("1 GB Pi: one at a time while the camera may run, two otherwise",
-      (tuned(each_cfg, "active", True), tuned(any_cfg, "waiting", True), tuned(each_cfg, "shutting_down", True), tuned(batch_cfg, "waiting", True)),
-      ((1, "1", True), (1, "1", True), (2, "2", False), (2, "2", False)))
-def retries(cfg):
-    flags = cb.common_flags(cfg)
-    return flags[flags.index("--retries") + 1]
-check("retries: 1 for EACH_PHOTO, 3 for BATCHES", (retries(each_cfg), retries(batch_cfg)), ("1", "3"))
+check("4 photos at once", [tuned(False, c) for c in (True, False)], [(4, "4", False)] * 2)
+check("1 GB Pi: one at a time while the camera may run, two otherwise", [tuned(True, c) for c in (True, False)],
+      [(1, "1", True), (2, "2", False)])
 
 # --- the connection -----------------------------------------------------------
 ob = lambda pw: "OBSCURED(" + pw + ")"
@@ -238,7 +253,7 @@ if shutil.which("rclone"):
     check("rclone: logs and a status file uploaded",
           ((server / "logs_box" / "Backup_log.txt").exists(), (server / "status_box.json").exists()), (True, True))
 
-    # --- EACH_PHOTO, the same way ---------------------------------------------------
+    # --- active_wired in Active, the same way ----------------------------------------
     import threading
     cb.LAST_LOGS = cb.STATE_ROOT / "last_logs.txt"
     cb.box_mode = lambda: "ACTIVE"
@@ -251,9 +266,11 @@ if shutil.which("rclone"):
     def listed(args):
         return Path(args[args.index("--files-from-raw") + 1]).read_text().split()
     hook = [None]
+    copies = []                       # (--transfers, --retries) of each
     def spy(args, env, **kw):
         if args[0] == "copy" and "--files-from-raw" in args:
             rounds.append([os.path.basename(p) for p in listed(args)])
+            copies.append(tuple(args[args.index(f) + 1] for f in ("--transfers", "--retries")))
             if hook[0]:
                 got = hook[0](args, env, kw)
                 if got != "go on":
@@ -270,8 +287,8 @@ if shutil.which("rclone"):
         cb.PHOTOS.mkdir(parents=True)
         for i in range(photos):                # p0 is the newest
             write(cb.PHOTOS / "n1" / f"p{i}.jpg", b"%d" % i * 500, age_s=60 * (i + 1))
-        rounds.clear(); hook[0] = None; state[0] = session.ACTIVE
-        return cb.cloud_config(dict({"cloud_upload": "EACH_PHOTO", "cloud_service": "rclone_conf",
+        rounds.clear(); copies.clear(); hook[0] = None; state[0] = session.ACTIVE
+        return cb.cloud_config(dict({"cloud_upload": "active_wired", "cloud_when": "each_photo", "cloud_service": "rclone_conf",
                                      "cloud_bucket": f"server:{server}"}, **settings))
     def names(folder):
         return sorted(p.name for p in Path(folder).rglob("*") if p.is_file())
@@ -364,6 +381,46 @@ if shutil.which("rclone"):
     check("Active with no cable: rclone is never started", (cb.upload(cfg, "box", photo=True), rounds), (0, []))
     cb.has_network = lambda: True
 
+    # batches in Active: the same rounds, started by cloud_interval
+    cfg = fresh_box(photos=6, cloud_when="batch_anytime", cloud_interval="30")
+    cb.LAST_ATTEMPT.write_text(str(time.time() - 10 * 60))
+    check("batches in Active: nothing before the interval is up", (cb.upload(cfg, "box"), rounds), (0, []))
+    cb.LAST_ATTEMPT.write_text(str(time.time() - 31 * 60))
+    check("batches in Active: then newest first, in rounds, one try each",
+          (cb.upload(cfg, "box"), [r[0] for r in rounds], copies, len(on_server())), (0, ["p0.jpg", "p4.jpg"], [("4", "1")] * 2, 6))
+    write(cb.PHOTOS / "n1" / "q.jpg", b"q", age_s=0)
+    check("batches in Active: the next photo waits for the next batch", (cb.upload(cfg, "box"), "q.jpg" in on_server()), (0, False))
+    state[0] = session.SHUTTING_DOWN
+    check("batches in Active: --final sends it, whatever the interval", (cb.upload(cfg, "box", final=True), "q.jpg" in on_server()), (0, True))
+    cfg = fresh_box(photos=2, cloud_when="batch_anytime")
+    cb.low_ram = lambda: True
+    cb.upload(cfg, "box")
+    check("batches in Active, 1 GB Pi: one at a time during a window", rounds, [["p0.jpg"], ["p1.jpg"]])
+    cb.low_ram = lambda: False
+
+    # HI POWER: batches in one go, each_photo in rounds
+    cb.box_mode = lambda: "HI_POW"
+    for where in ("True", "active_wired"):
+        cfg = fresh_box(photos=6, cloud_upload=where, cloud_when="anytime")
+        check(f"HI POWER, {where}: a batch goes in one run, with 3 tries",
+              (cb.upload(cfg, "box"), len(rounds), copies, len(on_server())), (0, 1, [("4", "3")], 6))
+    cfg = fresh_box(photos=2, cloud_upload="hi_power", cloud_when="batch_anytime")
+    cb.low_ram, state[0] = (lambda: True), session.WAITING
+    cb.upload(cfg, "box")
+    check("HI POWER, 1 GB Pi: batch_anytime goes one at a time even between windows (one may open)", copies, [("1", "3")])
+    cfg = fresh_box(photos=2, cloud_upload="hi_power", cloud_when="between_windows")
+    check("HI POWER: batch_after_window waits for the window to end", (cb.upload(cfg, "box"), rounds), (0, []))
+    state[0] = session.WAITING
+    cb.upload(cfg, "box")
+    check("...then two at a time on a 1 GB Pi", (copies, len(on_server())), ([("2", "3")], 2))
+    cb.low_ram = lambda: False
+    cfg = fresh_box(photos=6, cloud_upload="hi_power")
+    check("HI POWER, each_photo: in rounds", (cb.upload(cfg, "box", photo=True), len(rounds)), (0, 2))
+    cfg = fresh_box(photos=1, cloud_upload="hi_power")
+    check("--final is for active_wired only", (cb.upload(cfg, "box", final=True), rounds), (0, []))
+    cb.box_mode = lambda: "ACTIVE"
+    check("hi_power does nothing in Active", (cb.upload(cfg, "box", now_flag=True), rounds), (0, []))
+
     # what rclone is really started with, using a stand-in for it
     fake = tmp / "bin"; fake.mkdir()
     (fake / "rclone").write_text(f"#!/bin/sh\ncat /proc/self/oom_score_adj > {tmp}/oom\ncat > {tmp}/stdin\n[ \"$1\" = hang ] && exec sleep 60\nexit 0\n")
@@ -381,16 +438,18 @@ if shutil.which("rclone"):
     real_popen, cb.subprocess.Popen = cb.subprocess.Popen, lambda cmd, **kw: started.append(cmd[2:])
     cb.LOG_FILE = cb.LOGS / "Cloud_log.txt"
     state[0] = session.ACTIVE
-    def after_photo(upload_setting, mode, st=session.ACTIVE):
+    def after_photo(where, when, mode, st=session.ACTIVE):
         started.clear(); state[0] = st
-        cb.read_settings = lambda path=None: {"cloud_upload": upload_setting}
+        cb.read_settings = lambda path=None: {"cloud_upload": where, "cloud_when": when}
         cb.box_mode = lambda: mode
         return cb.launch_after_photo(), list(started)
-    check("after a photo, EACH_PHOTO starts an upload in Active and HI POWER",
-          [after_photo("EACH_PHOTO", m) for m in ("ACTIVE", "HI_POW")], [(True, [["--photo"]])] * 2)
-    check("...but not in Debug, with BATCHES, or when it is off",
-          [after_photo("EACH_PHOTO", "DEBUG", session.DEBUG), after_photo("True", "HI_POW"), after_photo("OFF", "ACTIVE")],
-          [(False, [])] * 3)
+    check("after a photo, each_photo starts an upload in every mode cloud_upload runs in",
+          [after_photo("active_wired", "each_photo", "ACTIVE"), after_photo("active_wired", "each_photo", "HI_POW"),
+           after_photo("hi_power", "each_photo", "HI_POW"), after_photo("active_wired", "batch_after_window", "ACTIVE")], [(True, [["--photo"]])] * 4)
+    check("...but not in other modes, with batches, or when it is off",
+          [after_photo("active_wired", "each_photo", "DEBUG", session.DEBUG), after_photo("hi_power", "each_photo", "ACTIVE"),
+           after_photo("True", "anytime", "HI_POW"), after_photo("active_wired", "batch_anytime", "ACTIVE"), after_photo("off", "each_photo", "ACTIVE")],
+          [(False, [])] * 5)
     cb.subprocess.Popen = real_popen
 else:
     print("SKIP rclone not installed here (the real upload to a local folder)")

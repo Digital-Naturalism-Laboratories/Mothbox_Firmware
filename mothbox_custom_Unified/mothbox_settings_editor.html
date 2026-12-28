@@ -596,10 +596,10 @@
       <p class="sechint">Uploads new photos to a server, as a second backup next to the USB drive. A photo stays in <code>photos/</code> until every backup that is on has it (the USB drive when one is plugged in, and the server). Only then does it move to <code>photos_backedup/</code>, which keeps it until the SD card runs low.</p>
 
       <div class="field">
-        <label class="lbl" for="f-cloud_upload">Upload to the cloud</label>
+        <label class="lbl" for="f-cloud_upload">Where to upload</label>
         <div class="seg" id="f-cloud_upload" data-key="cloud_upload"></div>
-        <p class="hint"><strong>In batches:</strong> now and then, only in HI POWER mode (the HI switch on a Pro, or &ldquo;HI POWER always on&rdquo; above), over WiFi or a cable.</p>
-        <p class="hint"><strong>Each photo:</strong> right after it is taken, newest first; anything missed while offline follows by itself. Works in HI POWER, and in normal Active mode with a <strong>network cable</strong> plugged in: WiFi stays off and the box still sleeps between capture windows.</p>
+        <p class="hint"><strong>HI POWER only:</strong> with the HI switch on (Pro), or &ldquo;HI POWER always on&rdquo; above. Over WiFi or a cable; the box never sleeps.</p>
+        <p class="hint"><strong>Active, with a cable:</strong> in normal Active mode with a <strong>network cable</strong> plugged in. WiFi stays off and the box still sleeps between capture windows; photos missed while offline follow by themselves. Also uploads in HI POWER.</p>
       </div>
 
       <div class="msg warn" id="cloud-warn"><strong>Anyone holding the SD card can read these settings, password included.</strong> For storage like a Hetzner Storage Box, give each box (or project) its own sub-account restricted to one folder, so a stolen box can&rsquo;t reach your other data. Prefer SFTP or FTPS: plain FTP sends the password and photos unencrypted.</div>
@@ -673,15 +673,17 @@
         <div class="field" id="wrap-cloud_when">
           <label class="lbl" for="f-cloud_when">When to upload</label>
           <select id="f-cloud_when" data-key="cloud_when">
-            <option value="between_windows">Between capture windows (recommended)</option>
-            <option value="anytime">Any time, also during capture windows</option>
+            <option value="each_photo">Each photo, right after it is taken</option>
+            <option value="batch_anytime">In batches, any time</option>
+            <option value="batch_after_window">In batches, after each capture window</option>
           </select>
-          <p class="hint">Between windows, uploads don&rsquo;t compete with the camera and lights (which matters on a 1&nbsp;GB Pi), and run by day when there is solar power. If your schedule never leaves a gap, choose &ldquo;Any time&rdquo;.</p>
+          <p class="hint" id="cloud-when-hint"></p>
+          <div class="fielderr" id="e-cloud_when"></div>
         </div>
         <div class="field" id="wrap-cloud_interval">
           <label class="lbl" for="f-cloud_interval">Minutes between uploads</label>
           <input type="number" id="f-cloud_interval" data-key="cloud_interval" min="10" max="1440" step="1">
-          <p class="hint">How often it tries (10&ndash;1440). An upload also starts as soon as each capture window ends.</p>
+          <p class="hint" id="cloud-interval-hint"></p>
           <div class="fielderr" id="e-cloud_interval"></div>
         </div>
       </div>
@@ -911,7 +913,7 @@ const DEFAULTS = [
   ["wifissid", "examplessid", " wifi network to add: the Mothbox joins and saves it at its next Debug/Party/HI POWER start-up; then resets this to examplessid"],
   ["wifipass", "examplepass", " that network's password (required: open networks are not supported). Reset to examplepass once the network is saved"],
   ["hi_power_always", "False", " True runs the box in HI POWER (wifi on - never sleeps) whenever the Active switch is on - like a Pro with its HI switch on. For a Mothbox DIY - which has no HI switch. Uses much more battery"],
-  ["cloud_upload", "OFF", " cloud upload to the server below (with rclone): OFF - BATCHES (now and then; only in HI POWER mode) - or EACH_PHOTO (right after each photo; in HI POWER - or in Active with a network cable plugged in). True means BATCHES and False means OFF"],
+  ["cloud_upload", "off", " cloud upload to the server below (with rclone) - in which modes: off - hi_power (only in HI POWER mode) - or active_wired (in Active with a network cable plugged in; and also in HI POWER). True means hi_power and False means off"],
   ["cloud_delete_after_upload", "False", " cloud upload: True deletes a photo from the SD card once the server is confirmed to have it (and the USB drive too when one is plugged in). False (default) keeps it until the SD card runs low. Without a USB drive the server then has the only copy"],
   ["cloud_service", "", " cloud upload: how to connect: sftp - ftps - ftp - webdav - s3 - or rclone_conf (uses rclone.conf next to this file). Stored as plain text"],
   ["cloud_url", "", " cloud upload: the server (sftp/ftps/ftp: host name; webdav: full https address; s3: endpoint - blank for AWS). Stored as plain text"],
@@ -921,8 +923,8 @@ const DEFAULTS = [
   ["cloud_password", "", " cloud upload: password (sftp/ftps/ftp/webdav). Stored as plain text: anyone with the SD card can read it - so use a sub-account limited to one folder"],
   ["cloud_api_key", "", " cloud upload: S3 access key ID. Stored as plain text"],
   ["cloud_api_secret", "", " cloud upload: S3 secret access key. Stored as plain text"],
-  ["cloud_when", "between_windows", " cloud upload BATCHES only: between_windows (default: while the box waits - dark - between capture windows) or anytime"],
-  ["cloud_interval", "60", " cloud upload BATCHES only: minutes between upload attempts (10-1440). One also starts when each capture window ends"],
+  ["cloud_when", "batch_after_window", " cloud upload - when: each_photo (right after each photo; newest first) - batch_anytime (every cloud_interval minutes; also during capture windows) - or batch_after_window (default: when a window ends; then every cloud_interval minutes until the next one). active_wired cannot use batch_after_window (the box powers off after the window) and uses each_photo instead. The old anytime and between_windows still work"],
+  ["cloud_interval", "60", " cloud upload in batches: minutes between upload attempts (10-1440). Not used by each_photo"],
   ["cloud_bwlimit", "", " cloud upload: optional speed limit - e.g. 2M (megabytes per second). Blank for none"],
   ["WEB_CONFIG", "DEBUG", " web app (settings from a phone): OFF - DEBUG (default: only in Debug mode) - or DEBUG_HIPOWER (Debug and HI POWER). In HI POWER the box sits on a network for hours: only use DEBUG_HIPOWER on a network you trust"],
   ["photo_interval", "2", " time in minutes between each photo. Default is 2 minutes"],
@@ -1135,16 +1137,21 @@ function buildStaticControls() {
     });
   });
 
-  /* cloud upload: a three-way choice */
+  /* cloud upload, where: a three-way choice */
   {
     const box = $("f-cloud_upload");
     box.innerHTML = "";
-    [["OFF", "Off"], ["BATCHES", "In batches"], ["EACH_PHOTO", "Each photo"]].forEach(([val, label]) => {
+    [["off", "Off"], ["hi_power", "HI POWER only"], ["active_wired", "Active, with a cable"]].forEach(([val, label]) => {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = label;
       b.dataset.val = val;
-      b.addEventListener("click", () => { setVal("cloud_upload", val); refresh(); });
+      b.addEventListener("click", () => {
+        setVal("cloud_upload", val);
+        /* the box powers off after the window: this pair can't work, so change the timing where it can be seen */
+        if (val === "active_wired" && cloudWhen(getVal("cloud_when")) === "batch_after_window") setVal("cloud_when", "each_photo");
+        refresh();
+      });
       box.appendChild(b);
     });
   }
@@ -1304,13 +1311,13 @@ function doRefresh(skipEl) {
     }
   });
 
-  /* --- cloud upload style --- */
+  /* --- cloud upload: where --- */
   {
-    const style = cloudStyle(getVal("cloud_upload"));
+    const where = cloudWhere(getVal("cloud_upload"));
     $("f-cloud_upload").querySelectorAll("button").forEach((b) => {
-      b.setAttribute("aria-pressed", String(b.dataset.val === style));
+      b.setAttribute("aria-pressed", String(b.dataset.val === where));
     });
-    if (!style) errors.push("cloud_upload must be OFF, BATCHES or EACH_PHOTO (found “" + getVal("cloud_upload") + "”).");
+    if (!where) errors.push("cloud_upload must be off, hi_power or active_wired (found “" + getVal("cloud_upload") + "”).");
   }
 
   /* --- simple text fields --- */
@@ -1335,7 +1342,7 @@ function doRefresh(skipEl) {
   ["bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret", "cloud_interval", "cloud_bwlimit"]
     .forEach((k) => setInput("f-" + k, getVal(k), skipEl));
   setCloudSelect("f-cloud_service", cloudService(getVal("cloud_service")), skipEl);
-  setInput("f-cloud_when", getVal("cloud_when").toLowerCase() === "anytime" ? "anytime" : "between_windows", skipEl);
+  setInput("f-cloud_when", cloudWhen(getVal("cloud_when")) || "batch_after_window", skipEl);
 
   /* --- name --- */
   const name = getVal("name");
@@ -1509,14 +1516,25 @@ function doRefresh(skipEl) {
  * Cloud upload (read on the box by Cloud_Backup.py)
  * ------------------------------------------------------------------ */
 const CLOUD_SERVICES = ["sftp", "ftps", "ftp", "webdav", "s3", "rclone_conf"];
-/* The same reading as Cloud_Backup.upload_style: True and False are the setting's old values. "" = not understood. */
-function cloudStyle(v) {
-  const s = String(v || "").trim().toUpperCase().replace(/[- ]/g, "_");
-  if (["", "OFF", "FALSE", "0", "NO", "NONE"].includes(s)) return "OFF";
-  if (["BATCHES", "BATCH", "TRUE", "1", "YES", "ON"].includes(s)) return "BATCHES";
-  if (["EACH_PHOTO", "EACHPHOTO"].includes(s)) return "EACH_PHOTO";
-  return "";
+/* The same reading as Cloud_Backup.upload_where and upload_when, old values included. "" = not understood. */
+function cloudWord(v) { return String(v || "").trim().toLowerCase().replace(/[- ]/g, "_"); }
+function cloudWhere(v) {
+  const s = cloudWord(v);
+  if (["", "off", "false", "0", "no", "none"].includes(s)) return "off";
+  if (["hi_power", "true", "1", "yes", "on"].includes(s)) return "hi_power";
+  return s === "active_wired" ? s : "";
 }
+function cloudWhen(v) {
+  const s = cloudWord(v);
+  if (["", "between_windows", "batch_after_window"].includes(s)) return "batch_after_window";
+  if (["anytime", "batch_anytime"].includes(s)) return "batch_anytime";
+  return s === "each_photo" ? s : "";
+}
+const CLOUD_WHEN_HINTS = {
+  each_photo: "Newest first, so the latest photo is on the server within moments. After an outage, the ones that were missed follow.",
+  batch_anytime: "Every so many minutes, also during capture windows.",
+  batch_after_window: "Uploads don’t compete with the camera and lights (which matters on a 1 GB Pi), and run by day when there is solar power. If your schedule never leaves a gap, choose “any time”.",
+};
 
 /* The same reading as Cloud_Backup.normalize_service, so old free-text values still work. */
 function cloudService(v) {
@@ -1556,8 +1574,10 @@ const CLOUD_FIELDS = {
 };
 const CLOUD_ALL_FIELDS = ["url", "bucket", "region", "user", "password", "api_key", "api_secret"];
 function cloudErrors() {
-  const style = cloudStyle(getVal("cloud_upload"));
-  const on = style === "BATCHES" || style === "EACH_PHOTO";
+  const where = cloudWhere(getVal("cloud_upload")), when = cloudWhen(getVal("cloud_when")) || "batch_after_window";
+  const on = where === "hi_power" || where === "active_wired";
+  const wired = where === "active_wired", clash = wired && when === "batch_after_window";
+  const each = when === "each_photo" || clash;
   const svc = cloudService(getVal("cloud_service"));
   const spec = CLOUD_FIELDS[svc];
   setFieldEnabled($("cloud-fields"), on);
@@ -1571,8 +1591,17 @@ function cloudErrors() {
   $("lbl-cloud_bucket").textContent = (spec && spec.bucket) || "Folder on the server";
   $("cloud-service-hint").textContent = spec ? spec.hint : "";
 
-  /* when and how often only mean something for batches */
-  $("wrap-cloud_when").hidden = $("wrap-cloud_interval").hidden = style === "EACH_PHOTO";
+  /* the interval only means something for batches */
+  $("wrap-cloud_interval").hidden = each;
+  $("f-cloud_when").querySelector('option[value="batch_after_window"]').disabled = wired;
+  $("cloud-when-hint").textContent = (clash ? "" : CLOUD_WHEN_HINTS[when]) +
+    (wired ? " “After each capture window” can’t be used with “Active, with a cable”: the box powers off then." : "");
+  $("cloud-interval-hint").textContent = "How often it tries (10–1440)." +
+    (when === "batch_after_window" ? " An upload also starts as soon as each capture window ends." : "");
+  /* Warnings, not errors (no collector): the Mothbox copes with both, and saving stays possible. */
+  fieldErr("e-cloud_when", !on ? "" : !cloudWhen(getVal("cloud_when"))
+    ? "“" + getVal("cloud_when") + "” is not a choice the Mothbox knows. It will use " + (wired ? "“each photo”." : "“after each capture window”.")
+    : clash ? "The Mothbox will upload each photo instead. Choose “Each photo” or “In batches, any time”." : "");
   $("cloud-delete-warn").hidden = !(on && isTrue(getVal("cloud_delete_after_upload")));
 
   const errs = [];
@@ -1594,7 +1623,7 @@ function cloudErrors() {
   }
 
   const iv = numOf(getVal("cloud_interval"));
-  fieldErr("e-cloud_interval", style !== "EACH_PHOTO" && (hasRow("cloud_interval") || touched.has("cloud_interval")) &&
+  fieldErr("e-cloud_interval", !each && (hasRow("cloud_interval") || touched.has("cloud_interval")) &&
     (isNaN(iv) || !Number.isInteger(iv) || iv < 10 || iv > 1440) ? "Enter a whole number of minutes, 10 to 1440." : "", errs);
   const bw = getVal("cloud_bwlimit");
   fieldErr("e-cloud_bwlimit", bw && !/^\d+(\.\d+)?[kKmMgG]?$/.test(bw) ? "A number, optionally followed by k, M or G (e.g. 2M)." : "", errs);

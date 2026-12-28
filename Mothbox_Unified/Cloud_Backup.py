@@ -16,20 +16,28 @@ When a photo may leave photos/ (may_leave_photos):
 
 With cloud_delete_after_upload, such a photo is deleted instead of moved.
 
-When it uploads -- cloud_upload in mothbox_settings.csv picks the style:
-  BATCHES (or True, its old name)
-      Only in HI POWER mode (the HI switch, or hi_power_always), the mode that
-      runs wifi and stays awake. cloud_when: between_windows (default) uploads
-      while the box waits, dark, between capture windows; anytime also uploads
-      during them. Every cloud_interval minutes.
-  EACH_PHOTO
-      Right after each photo, in HI POWER -- or in Active, over a network cable
-      (Active switches only the wifi radio off). Photos go newest first, a few
-      at a time, so after an outage the latest photo still arrives first and the
-      backlog follows. The box still sleeps between windows; what is left when
-      it does (after a short last try, --final) carries on in the next window.
+Two settings in mothbox_settings.csv say when it uploads.
+cloud_upload -- in which modes:
+  off            never (also: False)
+  hi_power       only in HI POWER (the HI switch, or hi_power_always), the mode
+                 that runs wifi and stays awake (also: True)
+  active_wired   in Active, over a network cable (Active switches only the wifi
+                 radio off, and still sleeps between windows), and in HI POWER
+cloud_when -- how often:
+  each_photo          right after each photo
+  batch_anytime       every cloud_interval minutes, also during capture windows
+                      (also: anytime)
+  batch_after_window  when a window ends, then every cloud_interval minutes until
+                      the next one opens (default; also: between_windows)
+active_wired can't wait until after the window, because the box powers off then:
+with batch_after_window it uses each_photo.
 
-It is started by Backup_Files.py (which cron already runs) and, for EACH_PHOTO,
+each_photo, and batches in Active, send the newest photos first, a few at a time:
+after an outage the latest photo still arrives first and the backlog follows.
+What is left when the box powers off (after a short last try, --final) carries on
+in the next window.
+
+It is started by Backup_Files.py (which cron already runs) and, for each_photo,
 by TakePhoto.py. It is its own process with its own lock, so a slow upload never
 holds up the USB backup or a photo, and only one upload runs at a time.
 The connection comes from the cloud_* settings (FTP, FTPS, SFTP, WebDAV, S3),
@@ -42,7 +50,7 @@ By hand:
     python3 Cloud_Backup.py --now    upload now, ignoring the interval
 
 By the firmware: --photo (TakePhoto.py, after a photo) and --final
-(Scheduler.py, EACH_PHOTO, just before the box powers off).
+(Scheduler.py, active_wired, just before the box powers off).
 """
 import csv
 import json
@@ -76,7 +84,7 @@ except Exception:                       # module missing -> old layout, still ru
 
 LEDGER = STATE_ROOT / "cloud_confirmed.txt"       # photos the server is proven to have
 LAST_ATTEMPT = STATE_ROOT / "last_cloud_upload.txt"
-LAST_LOGS = STATE_ROOT / "last_cloud_logs.txt"    # EACH_PHOTO: when the logs and status last went up
+LAST_LOGS = STATE_ROOT / "last_cloud_logs.txt"    # uploading in rounds: when the logs and status last went up
 STATUS_FILE = STATE_ROOT / "cloud_status.json"
 RCLONE_CONF_BOOT = BOOT_CUSTOM / "rclone.conf"    # where people put it
 RCLONE_CONF = STATE_ROOT / "rclone.conf"          # the copy rclone uses (it may rewrite tokens; never on FAT)
@@ -85,11 +93,12 @@ BACKUP_LOCK = "/run/mothbox_backup.lock"          # Backup_Files.py's; held only
 
 PART_SUFFIX = ".part"         # a photo still being written (capture_yuv.write_atomically renames it when done)
 INTERVAL_DEFAULT, INTERVAL_MIN, INTERVAL_MAX = 60, 10, 1440
-OFF, BATCHES, EACH_PHOTO = "OFF", "BATCHES", "EACH_PHOTO"    # cloud_upload
-RETRY_MIN = 5                 # EACH_PHOTO: cron looks for unsent photos this often (each new photo does too)
-LOGS_EVERY_MIN = 60           # EACH_PHOTO: logs and the status file go up this often, and at the end of a window
-ROUND_LIMIT_S = 600           # EACH_PHOTO: one round; rclone does not always notice a dead connection
-BATCH_LIMIT_S = 6 * 3600      # BATCHES: the whole run
+OFF, HI_POWER, ACTIVE_WIRED = "off", "hi_power", "active_wired"    # cloud_upload
+EACH_PHOTO, BATCH_ANYTIME, BATCH_AFTER_WINDOW = "each_photo", "batch_anytime", "batch_after_window"    # cloud_when
+RETRY_MIN = 5                 # each_photo: cron looks for unsent photos this often (each new photo does too)
+LOGS_EVERY_MIN = 60           # in rounds: logs and the status file go up this often, and at the end of a window
+ROUND_LIMIT_S = 600           # in rounds: one round; rclone does not always notice a dead connection
+BATCH_LIMIT_S = 6 * 3600      # a batch in HI POWER: the whole run
 FINAL_LIMIT_S = 240           # --final, all of it (Scheduler.FINAL_UPLOAD_TIMEOUT_S is the backstop)
 CAMERA_WAIT_S = 180           # 1 GB Pi: longest wait for a photo in progress (TakePhoto gives up at 150 s)
 REMOTE_NAME = "MOTHBOX"       # the remote built from the cloud_* settings
@@ -151,28 +160,52 @@ def normalize_service(value):
     return v
 
 
-def upload_style(value):
-    """The cloud_upload setting: OFF, BATCHES or EACH_PHOTO. True and False (its
-    original values) mean BATCHES and OFF. Anything unknown is OFF."""
-    v = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
-    if v in ("BATCHES", "BATCH") or v.lower() in TRUE_WORDS:
-        return BATCHES
-    if v in ("EACH_PHOTO", "EACHPHOTO"):
-        return EACH_PHOTO
-    return OFF
+def _word(value):
+    return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
 
 
-def upload_style_known(value):
-    v = str(value or "").strip().lower()
-    return upload_style(value) != OFF or v in ("", "off", "false", "0", "no", "none")
+# Every accepted spelling, the settings' original values included.
+WHERE_WORDS = dict({w: HI_POWER for w in TRUE_WORDS + (HI_POWER,)}, active_wired=ACTIVE_WIRED,
+                   **{w: OFF for w in ("", OFF, "false", "0", "no", "none")})
+WHEN_WORDS = {EACH_PHOTO: EACH_PHOTO, BATCH_ANYTIME: BATCH_ANYTIME, "anytime": BATCH_ANYTIME,
+              BATCH_AFTER_WINDOW: BATCH_AFTER_WINDOW, "between_windows": BATCH_AFTER_WINDOW, "": BATCH_AFTER_WINDOW}
 
 
-def style_runs_in(style, mode):
-    """Does this upload style run in this mode? HI POWER runs both. Active keeps
-    the wifi off and sleeps between windows, so only EACH_PHOTO is any use there."""
-    if mode == "HI_POW":
-        return style in (BATCHES, EACH_PHOTO)
-    return mode == "ACTIVE" and style == EACH_PHOTO
+def upload_where(value):
+    """The cloud_upload setting: OFF, HI_POWER or ACTIVE_WIRED. Anything unknown is OFF."""
+    return WHERE_WORDS.get(_word(value), OFF)
+
+
+def upload_when(value):
+    """The cloud_when setting: EACH_PHOTO, BATCH_ANYTIME or BATCH_AFTER_WINDOW (also for anything unknown)."""
+    return WHEN_WORDS.get(_word(value), BATCH_AFTER_WINDOW)
+
+
+def effective_when(where, when):
+    """In Active the box powers off after the window, so active_wired can't wait until then."""
+    return EACH_PHOTO if where == ACTIVE_WIRED and when == BATCH_AFTER_WINDOW else when
+
+
+def runs_in(where, mode):
+    """Does cloud_upload upload in this mode?"""
+    return (mode == "HI_POW" and where in (HI_POWER, ACTIVE_WIRED)) or (mode == "ACTIVE" and where == ACTIVE_WIRED)
+
+
+def settings_warnings(settings):
+    """What to tell the user about cloud_upload and cloud_when: typos, and the pair that can't work."""
+    warnings = []
+    where, when = settings.get("cloud_upload"), settings.get("cloud_when")
+    if _word(where) not in WHERE_WORDS:
+        warnings.append(f"cloud_upload '{str(where).strip()}' is not off, hi_power or active_wired -- using off")
+    if upload_where(where) == OFF:
+        return warnings
+    if _word(when) not in WHEN_WORDS:
+        warnings.append(f"cloud_when '{str(when).strip()}' is not each_photo, batch_anytime or batch_after_window "
+                        f"-- using batch_after_window")
+    if effective_when(upload_where(where), upload_when(when)) != upload_when(when):
+        warnings.append("cloud_upload active_wired does not work with cloud_when batch_after_window, because the box "
+                        "powers off after the window -- using each_photo")
+    return warnings
 
 
 def cloud_config(settings):
@@ -181,14 +214,13 @@ def cloud_config(settings):
     except ValueError:
         interval = INTERVAL_DEFAULT
     interval = min(max(interval, INTERVAL_MIN), INTERVAL_MAX)
-    style = upload_style(settings.get("cloud_upload"))
-    when = str(settings.get("cloud_when", "")).strip().lower()
-    when = "anytime" if when == "anytime" else "between_windows"
-    if style == EACH_PHOTO:
-        interval, when = RETRY_MIN, "anytime"       # cloud_interval and cloud_when are for BATCHES
+    where = upload_where(settings.get("cloud_upload"))
+    when = effective_when(where, upload_when(settings.get("cloud_when")))
+    if when == EACH_PHOTO:
+        interval = RETRY_MIN                        # cloud_interval is for batches
     return {
-        "style": style,
-        "enabled": style != OFF,
+        "where": where,
+        "enabled": where != OFF,
         "delete": is_true(settings.get("cloud_delete_after_upload")),
         "service": normalize_service(settings.get("cloud_service")),
         "url": settings.get("cloud_url", "").strip(),
@@ -237,11 +269,11 @@ def safety_bytes():
 
 def cloud_needed(settings=None, mode=None):
     """Is the cloud one of this box's backups right now? Then photos wait in
-    photos/ for it as well as for the USB drive. Only in the modes this upload
-    style runs in: in any other, nothing would ever upload them."""
+    photos/ for it as well as for the USB drive. Only in the modes
+    cloud_upload runs in: in any other, nothing would ever upload them."""
     settings = read_settings() if settings is None else settings
     mode = box_mode() if mode is None else mode
-    return style_runs_in(upload_style(settings.get("cloud_upload")), mode)
+    return runs_in(upload_where(settings.get("cloud_upload")), mode)
 
 
 def has_network(route_file="/proc/net/route"):
@@ -487,25 +519,22 @@ def low_ram():
         return False
 
 
-def transfer_flags(cfg, state, small):
+def transfer_flags(small, camera):
     """
     (files at once, rclone flags) for uploading photos. Several at once is what
     fills a high-latency link such as Starlink, where one connection can't.
     Not more than 4: some SFTP/FTP servers limit connections. On a 1 GB Pi
-    (small) while the camera may run, one at a time with no read buffer.
+    (small) while the camera may run (camera), one at a time with no read buffer.
     """
     n, extra = 4, []
     if small:
-        camera = state == "active" or (cfg["style"] == BATCHES and cfg["when"] == "anytime")
         n, extra = (1, ["--buffer-size", "0"]) if camera else (2, [])
     return n, ["--transfers", str(n), "--checkers", "4", "--order-by", "modtime,descending",
                "--s3-no-check-bucket"] + extra
 
 
-def common_flags(cfg):
-    # EACH_PHOTO tries again within minutes anyway; BATCHES maybe an hour later.
-    retries = "1" if cfg.get("style") == EACH_PHOTO else "3"
-    flags = ["--contimeout", "30s", "--timeout", "2m", "--retries", retries, "--low-level-retries", "10",
+def common_flags(cfg, retries=3):
+    flags = ["--contimeout", "30s", "--timeout", "2m", "--retries", str(retries), "--low-level-retries", "10",
              "--stats", "5m", "--stats-one-line", "--stats-log-level", "NOTICE"]
     if cfg.get("bwlimit"):
         flags += ["--bwlimit", cfg["bwlimit"]]
@@ -727,10 +756,10 @@ def launch_if_enabled(now=False):
 
 def launch_after_photo():
     """Called by TakePhoto.py when a photo is saved. Starts an upload of it in
-    the background with EACH_PHOTO; costs nothing otherwise."""
+    the background with each_photo; costs nothing otherwise."""
     settings = read_settings()
     cfg = cloud_config(settings)
-    return cfg["style"] == EACH_PHOTO and cloud_needed(settings) and _launch(cfg, ["--photo"])
+    return cfg["when"] == EACH_PHOTO and cloud_needed(settings) and _launch(cfg, ["--photo"])
 
 
 def _launch(cfg, args):
@@ -756,9 +785,9 @@ def _launch(cfg, args):
 # ---------------------------------------------------------------------------
 def when_allows(when, state):
     import session
-    if when == "anytime":
-        return state in (session.ACTIVE, session.WAITING)
-    return state == session.WAITING
+    if when == BATCH_AFTER_WINDOW:
+        return state == session.WAITING
+    return state in (session.ACTIVE, session.WAITING)
 
 
 def take_lock(path, wait_s=0):
@@ -823,14 +852,12 @@ def upload(cfg, name, now_flag=False, photo=False, final=False):
     if not cfg["enabled"]:
         log("cloud_upload is off.")
         return 0
-    each = cfg["style"] == EACH_PHOTO
-    if final and not each:
+    if final and cfg["where"] != ACTIVE_WIRED:
         return 0
     mode = box_mode()
-    if not style_runs_in(cfg["style"], mode):
-        log(f"not uploading: the box is in {mode or 'an unknown'} mode; " +
-            ("EACH_PHOTO uploads need Active or HI POWER." if each else
-             "BATCHES need HI POWER (the HI switch, or hi_power_always)."))
+    if not runs_in(cfg["where"], mode):
+        log(f"not uploading: the box is in {mode or 'an unknown'} mode; cloud_upload {cfg['where']} needs " +
+            ("Active or HI POWER." if cfg["where"] == ACTIVE_WIRED else "HI POWER (the HI switch, or hi_power_always)."))
         return 0
     state = session.read_state()
     if not final and not when_allows(cfg["when"], state):
@@ -841,8 +868,8 @@ def upload(cfg, name, now_flag=False, photo=False, final=False):
         return 0
     if not (now_flag or photo or final) and not attempt_due(cfg["interval_min"]):
         return 0
-    if each:
-        return upload_each(cfg, name, final=final, send_logs=now_flag or final)
+    if cfg["when"] == EACH_PHOTO or mode == "ACTIVE":
+        return upload_rounds(cfg, name, final=final, send_logs=now_flag or final)
     return upload_batch(cfg, name)
 
 
@@ -934,7 +961,7 @@ def send_status(status, root, name, flags, env, timeout_s=300):
         log("could not upload the status file.")
 
 
-# --- BATCHES: everything that is waiting, in one go ---------------------------
+# --- A batch in HI POWER: everything that is waiting, in one go ----------------
 def upload_batch(cfg, name):
     import session
     lock = take_lock(CLOUD_LOCK)
@@ -950,7 +977,7 @@ def upload_batch(cfg, name):
         return 1
 
     def window_opened():
-        return cfg["when"] == "between_windows" and session.read_state() != session.WAITING
+        return cfg["when"] == BATCH_AFTER_WINDOW and session.read_state() != session.WAITING
 
     flags = common_flags(cfg)
     photos_dest = rjoin(root, f"photos_backup_{name}")
@@ -970,7 +997,9 @@ def upload_batch(cfg, name):
     stopped = False
     if todo:
         log(f"{len(todo)} photo(s) to upload ({sum(k[0] for k in todo.values()) / 1e9:.2f} GB)")
-        _n, tuning = transfer_flags(cfg, session.read_state(), low_ram())
+        # One rclone run for the whole batch: with batch_anytime, a window may open during it.
+        camera = cfg["when"] == BATCH_ANYTIME or session.read_state() == session.ACTIVE
+        _n, tuning = transfer_flags(low_ram(), camera)
         arrived, code = copy_photos(sorted(todo), photos_dest, tuning + flags, env, always_check=True,
                                     should_stop=window_opened)
         if code is None:
@@ -992,7 +1021,8 @@ def upload_batch(cfg, name):
     return 0
 
 
-# --- EACH_PHOTO: the newest few, look again, and so on until none are left ----
+# --- In rounds: the newest few, look again, and so on until none are left ------
+# For each_photo, and for batches in Active, where the box may power off partway.
 def photo_in_progress():
     """Is TakePhoto.py running? (Never by trying its lock: that could make it skip a photo.)"""
     return subprocess.run(["pgrep", "-f", "Mothbox/TakePhoto.py"], capture_output=True).returncode == 0
@@ -1004,7 +1034,7 @@ def wait_for_camera(max_s=CAMERA_WAIT_S):
         time.sleep(2)
 
 
-def upload_each(cfg, name, final=False, send_logs=False):
+def upload_rounds(cfg, name, final=False, send_logs=False):
     end = time.monotonic() + FINAL_LIMIT_S if final else None
 
     def left(limit_s):
@@ -1023,10 +1053,10 @@ def upload_each(cfg, name, final=False, send_logs=False):
         return 1
 
     while True:
-        ok = _upload_each_locked(cfg, name, root, env, final, send_logs, left)
+        ok = _upload_rounds_locked(cfg, name, root, env, final, send_logs, left)
         drop_lock(lock)
-        # A photo saved in the last moments found the lock taken and gave up: look once more.
-        if final or not ok or not _may_go_on(final, left) or not not_uploaded(read_ledger()):
+        # each_photo: one saved in the last moments found the lock taken and gave up. Look once more.
+        if final or cfg["when"] != EACH_PHOTO or not ok or not _may_go_on(final, left) or not not_uploaded(read_ledger()):
             return 0 if ok else 1
         lock = take_lock(CLOUD_LOCK)
         if lock is None:
@@ -1035,13 +1065,13 @@ def upload_each(cfg, name, final=False, send_logs=False):
 
 def _may_go_on(final, left):
     import session
-    return left(ROUND_LIMIT_S) > 5 if final else when_allows("anytime", session.read_state())
+    return left(ROUND_LIMIT_S) > 5 if final else when_allows(EACH_PHOTO, session.read_state())
 
 
-def _upload_each_locked(cfg, name, root, env, final, send_logs, left):
+def _upload_rounds_locked(cfg, name, root, env, final, send_logs, left):
     """Everything there is to upload, newest first. False if some of it did not get through."""
     import session
-    flags = common_flags(cfg)
+    flags = common_flags(cfg, retries=1)     # the next round or run tries again: this one must not drag on
     photos_dest = rjoin(root, f"photos_backup_{name}")
     ledger = read_ledger()
     small = low_ram()
@@ -1062,7 +1092,7 @@ def _upload_each_locked(cfg, name, root, env, final, send_logs, left):
         todo = waiting()                    # again: the photo just taken goes first
         if not todo:
             break
-        count, tuning = transfer_flags(cfg, state, small)
+        count, tuning = transfer_flags(small, camera=state == session.ACTIVE)
         newest = sorted(todo, key=lambda rel: (todo[rel][1], rel), reverse=True)[:count]
         started = time.monotonic()
         arrived, code = copy_photos(newest, photos_dest, tuning + flags, env, always_check=False,
@@ -1079,7 +1109,7 @@ def _upload_each_locked(cfg, name, root, env, final, send_logs, left):
             log(f"nothing gets through ({why}): no internet, or wrong settings? The photos wait in photos/.")
             break
     if failed:
-        ok = False                          # tried again after the next photo, or within minutes
+        ok = False                          # tried again next time
     moved += clear_confirmed(cfg, name, ledger, wait_s=left(30))[0]
 
     fields = box_status_fields(cfg, name, uploaded, moved)
@@ -1101,8 +1131,8 @@ def main(argv):
     name = box_name()
     if "--test" in argv:
         return run_test(cfg, name)
-    if not upload_style_known(settings.get("cloud_upload")):
-        log(f"cloud_upload '{settings.get('cloud_upload')}' is not OFF, BATCHES or EACH_PHOTO -- treating it as OFF.")
+    for warning in settings_warnings(settings):
+        log(warning)
     return upload(cfg, name, now_flag="--now" in argv, photo="--photo" in argv, final="--final" in argv)
 
 

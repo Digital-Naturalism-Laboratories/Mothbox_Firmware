@@ -35,9 +35,12 @@ SCENARIOS = {
     "prewindow": dict(start=(2026, 11, 5, 18, 56), csv={"runtime": "60"}),
     # 55-minute hourly windows: a 5-minute dark gap the box stays up through
     "gap": dict(start=(2026, 11, 5, 19, 30), csv={"hour": "19;20", "runtime": "55"}),
-    # cloud_upload EACH_PHOTO in Active: a last upload before the box powers off
-    "each_photo": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "EACH_PHOTO"}),
-    "batches": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "True"}),
+    # cloud_upload active_wired in Active: a last upload before the box powers off
+    "each_photo": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "active_wired", "cloud_when": "each_photo"}),
+    "batch_anytime": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "active_wired", "cloud_when": "batch_anytime"}),
+    # ...which can't upload after the window: it uses each_photo, and says so
+    "wired_after": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "active_wired"}),
+    "hi_power_only": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "cloud_upload": "True"}),
     # typos that used to crash the Scheduler at boot
     "typo": dict(start=(2026, 11, 5, 20, 30), csv={"hour": "19 21", "runtime": "0"}),
     # Active switch off
@@ -383,7 +386,7 @@ def run(name, verbose=False):
         if not os.path.exists(out):
             raise SystemExit(f"scenario {name}: the child produced no result")
         with open(out) as f:
-            return json.load(f)
+            return dict(json.load(f), stdout=p.stdout)
 
 
 def epoch(y, mo, d, h, mi):
@@ -513,9 +516,17 @@ def main():
         check("each_photo: still an ordinary Active night", (r["files"]["mode"], states(r)),
               ("mode=STANDBY", ["booting", "active", "shutting_down"]))
         halted_cleanly(r, "each_photo", (epoch(2026, 11, 5, 20, 58), "20:58 for the 21:00 window"))
-    if want("batches"):
-        r = run("batches", verbose)
-        check("batches: nothing to upload in Active, so no wait before powering off",
+    for name in ("batch_anytime", "wired_after"):
+        if want(name):
+            r = run(name, verbose)
+            check(f"{name}: active_wired always makes the last upload", len(find(r, "cmd", "Cloud_Backup.py --final")), 1)
+            check(f"{name}: only the pair that can't work is warned about",
+                  "active_wired does not work with cloud_when batch_after_window" in r["stdout"], name == "wired_after")
+            check(f"{name}: the timing in use is shown",
+                  f"(active_wired, {'each_photo' if name == 'wired_after' else name})" in r["stdout"], True)
+    if want("hi_power_only"):
+        r = run("hi_power_only", verbose)
+        check("hi_power_only: nothing to upload in Active, so no wait before powering off",
               (find(r, "cmd", "Cloud_Backup.py"), len(find(r, "system", "shutdown -h now"))), ([], 1))
 
     if want("typo"):

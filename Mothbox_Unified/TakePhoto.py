@@ -1515,7 +1515,7 @@ signal.alarm(0)
 _disarm_flash_watchdog()
 record_photo_taken(PHOTO_STARTED)  # Only called on successful capture completion
 try:
-    # cloud_upload EACH_PHOTO: upload it now, in the background. Anything else: does nothing.
+    # cloud_when each_photo: upload it now, in the background. Anything else: does nothing.
     import Cloud_Backup
     if Cloud_Backup.launch_after_photo():
         print("[TakePhoto] cloud upload started in the background (see logs/Cloud_log.txt)")

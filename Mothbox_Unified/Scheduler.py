@@ -529,7 +529,8 @@ SETTING_DEFAULTS = {
     "rtc_battery":  None,   # None = row missing: leave charging as config.txt set it
     "hi_power_always": False,  # Active runs as HI POWER (for a DIY, which has no HI switch)
     "gps": False,              # a GPS module is installed: read it at boot (else skip, ~10 s saved)
-    "cloud_upload": "OFF",     # OFF | BATCHES (HI POWER only) | EACH_PHOTO (Active too): see Cloud_Backup.py
+    "cloud_upload": Cloud_Backup.OFF,                   # off | hi_power | active_wired: see Cloud_Backup.py
+    "cloud_when": Cloud_Backup.BATCH_AFTER_WINDOW,      # each_photo | batch_anytime | batch_after_window
     "web_config": "DEBUG",     # WEB_CONFIG: which modes run the web app (net_info.web_app_enabled)
 }
 
@@ -561,6 +562,7 @@ def _open_csv_robust(filename):
 
 def load_settings(filename):
     result = dict(SETTING_DEFAULTS)
+    cloud_values = {}       # cloud_upload and cloud_when as written, checked together at the end
     newwifidetected = False
 
     try:
@@ -654,9 +656,11 @@ def load_settings(filename):
                 elif setting == "gps":
                     result["gps"] = value.strip().lower() in ("true", "1", "yes", "on")
                 elif setting == "cloud_upload":
-                    result["cloud_upload"] = Cloud_Backup.upload_style(value)
-                    if not Cloud_Backup.upload_style_known(value):
-                        print(f"WARNING: cloud_upload '{value.strip()}' is not OFF, BATCHES or EACH_PHOTO -- using OFF")
+                    cloud_values[setting] = value
+                    result["cloud_upload"] = Cloud_Backup.upload_where(value)
+                elif setting == "cloud_when":
+                    cloud_values[setting] = value
+                    result["cloud_when"] = Cloud_Backup.upload_when(value)
                 elif setting == "web_pin":
                     # The phone-config web app's optional PIN: read only by web_config.py.
                     pass
@@ -667,7 +671,7 @@ def load_settings(filename):
                         print(f"WARNING: WEB_CONFIG '{value.strip()}' is not OFF, DEBUG or DEBUG_HIPOWER "
                               f"-- using {result['web_config']}")
                 elif setting.startswith("cloud_"):
-                    # The connection and timing: read directly by Cloud_Backup.py.
+                    # The connection and interval: read directly by Cloud_Backup.py.
                     pass
                 elif setting == "hardware":
                     # auto | pro | diy -- read directly by mothbox_hw.py; parsed
@@ -685,6 +689,9 @@ def load_settings(filename):
     finally:
         f.close()
 
+    for warning in Cloud_Backup.settings_warnings(cloud_values):
+        print(f"WARNING: {warning}")
+    result["cloud_when"] = Cloud_Backup.effective_when(result["cloud_upload"], result["cloud_when"])
     result["newwifidetected"] = newwifidetected
     return result
 
@@ -845,7 +852,7 @@ def final_backup_before_shutdown():
       1. wait for an in-flight TakePhoto.py to finish  (partial-JPEG hazard)
       2. attract lights off                            (don't burn 12V while copying)
       3. Backup_Files.py --final                       (bypasses state check + throttle)
-      4. Cloud_Backup.py --final, with EACH_PHOTO      (the last photos, for a few minutes at most)
+      4. Cloud_Backup.py --final, with active_wired    (the last photos, for a few minutes at most)
 
     Bounded by FINAL_BACKUP_TIMEOUT_S and covered by the shutdown deadman. A
     partial copy on the USB drive is simply overwritten next time (copy2 with
@@ -884,11 +891,11 @@ def final_backup_before_shutdown():
 
 def final_upload_before_shutdown():
     """
-    cloud_upload EACH_PHOTO: the window's last photos, and as much of a backlog
+    cloud_upload active_wired: the window's last photos, and as much of a backlog
     as fits in a few minutes. What is left waits in photos/ for the next window.
-    BATCHES never gets here (HI POWER doesn't power off). Never raises.
+    hi_power has nothing to do here (HI POWER doesn't power off). Never raises.
     """
-    if (settings or {}).get("cloud_upload") != Cloud_Backup.EACH_PHOTO:
+    if (settings or {}).get("cloud_upload") != Cloud_Backup.ACTIVE_WIRED:
         return
     try:
         log_info(f"Uploading the last photos (at most {FINAL_UPLOAD_TIMEOUT_S}s, log: logs/Cloud_log.txt)...")
@@ -2420,16 +2427,17 @@ elif mode == "HI_POW":
 else:
     log_warn(f"Unrecognised mode: {mode}")
 
-_style = settings.get("cloud_upload", Cloud_Backup.OFF)
-if _style != Cloud_Backup.OFF:
-    if Cloud_Backup.style_runs_in(_style, mode):
-        log_ok(f"Cloud upload is on ({_style}) -- Cloud_Backup.py uploads new photos (log: logs/Cloud_log.txt)."
+_where = settings.get("cloud_upload", Cloud_Backup.OFF)
+if _where != Cloud_Backup.OFF:
+    if Cloud_Backup.runs_in(_where, mode):
+        log_ok(f"Cloud upload is on ({_where}, {settings['cloud_when']}) -- Cloud_Backup.py uploads new photos "
+               f"(log: logs/Cloud_log.txt)."
                + (" In Active mode it needs a network cable: the wifi is off." if mode == "ACTIVE" else ""))
-    elif _style == Cloud_Backup.BATCHES:
-        log_warn(f"Cloud upload is on (BATCHES), but the box is in {mode} mode: BATCHES only run in HI POWER "
-                 f"(the HI switch, or hi_power_always in the settings). EACH_PHOTO also runs in Active, over a cable.")
+    elif _where == Cloud_Backup.HI_POWER:
+        log_warn(f"Cloud upload is on (hi_power), but the box is in {mode} mode: it only runs in HI POWER "
+                 f"(the HI switch, or hi_power_always in the settings). active_wired also runs in Active, over a cable.")
     else:
-        log_info(f"Cloud upload is on (EACH_PHOTO), but not in {mode} mode.")
+        log_info(f"Cloud upload is on (active_wired), but not in {mode} mode.")
 
 
 

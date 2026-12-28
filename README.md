@@ -73,8 +73,10 @@ What differs per board, all handled inside `mothbox_hw.py`:
 # Changelog
 
 ## Unreleased -- cloud upload after each photo, without HI POWER
-- **`cloud_upload` is now `OFF`, `BATCHES` or `EACH_PHOTO`.** `True` and `False` still work, as `BATCHES` (what it did before) and `OFF`.
-- **`EACH_PHOTO`** uploads each photo right after it is taken, newest first, and catches up by itself after an outage. It also runs in normal Active mode over a network cable: WiFi stays off and the box still sleeps between windows. Before powering off, the box uploads for up to 4 more minutes.
+- **`cloud_upload` now says in which modes to upload:** `off`, `hi_power` (HI POWER only, as before), or the new `active_wired`: normal Active mode over a network cable, and also HI POWER. In Active, WiFi stays off and the box still sleeps between windows; before powering off, it uploads for up to 4 more minutes.
+- **`cloud_when` now says how often:** the new `each_photo` (right after each photo), `batch_anytime`, or `batch_after_window`. In Active, and with `each_photo`, the newest photos go first, and the box catches up by itself after an outage.
+- **Existing settings files keep working:** `True` means `hi_power`, `False` means `off`, `anytime` means `batch_anytime`, and `between_windows` means `batch_after_window`.
+- `active_wired` can't wait until after the window, because the box powers off then. With `batch_after_window` it uses `each_photo` and says so in the log.
 - **`cloud_delete_after_upload`** (off by default) deletes a photo from the SD card once the server is confirmed to have it, and the USB drive too when one is plugged in.
 - **Uploads suit slow, high-latency links (Starlink) better:** 4 photos at a time instead of 2. On a 1 GB Pi they stay small while the camera is in use. If memory runs out, the upload is stopped, never the camera.
 - **Photos are saved under a temporary `.part` name** until complete, on every box, so a half-written photo is never uploaded or backed up.
