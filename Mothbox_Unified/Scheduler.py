@@ -72,6 +72,7 @@ from eeprom_safe import (
 from firstboot_guard import wait_for_firstboot_settle, filesystem_needs_expansion
 import schedule_core
 import clock_battery
+import low_battery
 import net_info
 
 # Hardware abstraction (Mothbox Pro PCB vs DIY relay build) -- alongside too
@@ -525,6 +526,9 @@ SETTING_DEFAULTS = {
     "bat_Wh":       10.0,
     "bat_80perVolts": 2.0,
     "bat_20perVolts": 1.0,
+    "bat_shutoff":      False,  # turn off before the battery is over-discharged (low_battery.py)
+    "bat_shutoffVolts": None,   # None = low_battery.py's defaults
+    "bat_restartVolts": None,
     "rtc_battery":  None,   # None = row missing: leave charging as config.txt set it
     "hi_power_always": False,  # Active runs as HI POWER (for a DIY, which has no HI switch)
     "gps": False,              # a GPS module is installed: read it at boot (else skip, ~10 s saved)
@@ -634,6 +638,8 @@ def load_settings(filename):
                     result["bat_80perVolts"] = float(value)
                 elif setting == "bat_20perVolts":
                     result["bat_20perVolts"] = float(value)
+                elif setting in ("bat_shutoff", "bat_shutoffVolts", "bat_restartVolts"):
+                    result[setting] = value     # checked by low_battery.config()
                 elif setting == "photo_interval":
                     result["photo_interval"] = int(value)
                 elif setting == "backup_interval":
@@ -763,6 +769,11 @@ FINAL_BACKUP_TIMEOUT_S    = 15 * 60  # hard cap: a wedged USB drive must not kee
 TAKEPHOTO_DRAIN_TIMEOUT_S = 120      # longest we wait for an in-flight capture to finish
 
 
+def takephoto_running():
+    # pgrep exit status: 0 = at least one match, 1 = none. pgrep never matches itself.
+    return subprocess.run(["pgrep", "-f", "Mothbox/TakePhoto.py"], capture_output=True).returncode == 0
+
+
 def wait_for_takephoto_to_finish(timeout_s=TAKEPHOTO_DRAIN_TIMEOUT_S):
     """
     The session state stops cron from launching any NEW TakePhoto.py, but one
@@ -774,13 +785,7 @@ def wait_for_takephoto_to_finish(timeout_s=TAKEPHOTO_DRAIN_TIMEOUT_S):
     """
     deadline = time.time() + timeout_s
     while time.time() < deadline:
-        # pgrep exit status: 0 = at least one match, 1 = none. pgrep never
-        # matches itself.
-        rc = subprocess.run(
-            ["pgrep", "-f", "Mothbox/TakePhoto.py"],
-            capture_output=True,
-        ).returncode
-        if rc != 0:
+        if not takephoto_running():
             return True
         time.sleep(2)
     return False
@@ -894,9 +899,17 @@ def start_background_backup():
 FALLBACK_WAKE_AFTER_DEADMAN_S = 120   # the fallback alarm fires this long after the deadman would
 
 
-def next_wake_epoch():
-    """The wake alarm for the next window -- or an hour from now if the schedule never leaves a gap."""
-    nxt = schedule_core.next_window_start(sched, datetime.datetime.now())
+LOW_BATTERY_MIN_SLEEP_MIN = 10        # after a low battery shutoff, skip a window that opens sooner than this
+
+
+def next_wake_epoch(low_battery_off=False):
+    """
+    The wake alarm for the next window -- or an hour from now if the schedule never leaves a gap.
+    The box wakes 2 min before a window: if the battery was low then, waking again for that same
+    window would only cost it another start-up, so a low battery waits for the one after.
+    """
+    skip = datetime.timedelta(minutes=LOW_BATTERY_MIN_SLEEP_MIN if low_battery_off else 0)
+    nxt = schedule_core.next_window_start(sched, datetime.datetime.now() + skip)
     if nxt is None:
         return int(time.time()) + 3600
     return schedule_core.to_epoch(schedule_core.wake_time(nxt))
@@ -922,14 +935,15 @@ def write_session_info(phase, plan=None):
         log_warn(f"Could not write session.txt for the display: {e}")
 
 
-def power_off(from_session=False, off_mode=False):
+def power_off(from_session=False, off_mode=False, low_battery_off=False):
     """
     The one way the box turns itself off: STANDBY at boot, the end of a
     session, and OFF.
 
     Returns "powered_off" once `shutdown -h now` has been issued -- or
     "aborted" if, by the time everything else is done, the next window is so
-    close that staying up is the right call (never in OFF mode: OFF is off).
+    close that staying up is the right call (never in OFF mode: OFF is off;
+    never for a low battery, which a short gap doesn't charge).
 
     The wake alarm is set LAST, immediately before `shutdown -h now`. 6.0.x
     set it first and then ran a final backup that can take 15 minutes, so with
@@ -941,7 +955,7 @@ def power_off(from_session=False, off_mode=False):
     log_section("SHUTDOWN")
     session.write_state(session.SHUTTING_DOWN)
 
-    fallback = max(next_wake_epoch(),
+    fallback = max(next_wake_epoch(low_battery_off),
                    int(time.time()) + SHUTDOWN_DEADMAN_S + FALLBACK_WAKE_AFTER_DEADMAN_S)
     clear_wakeup_alarm()
     set_wakeup_alarm(fallback, record=False)
@@ -983,7 +997,7 @@ def power_off(from_session=False, off_mode=False):
     if not off_mode:
         atomic_update_kv(os.path.join(CONTROL_ROOT, "mode.txt"), "mode", "STANDBY")
     write_session_info("standby")
-    atomic_update_kv(os.path.join(CONTROL_ROOT, "nextwake.txt"), "nextwake", next_wake_epoch())
+    atomic_update_kv(os.path.join(CONTROL_ROOT, "nextwake.txt"), "nextwake", next_wake_epoch(low_battery_off))
 
     GPIO.cleanup()
     log_info("Updating ePaper display before shutdown (if available)...")
@@ -994,7 +1008,7 @@ def power_off(from_session=False, off_mode=False):
     # Decide again, with the time it is NOW: the backup alone can take minutes.
     # Same lookahead as the session loop, or a power-off that took under 3 s
     # would still see the closing seconds of its own window and stay up.
-    if not off_mode:
+    if not off_mode and not low_battery_off:
         plan = schedule_core.plan_at(
             sched, datetime.datetime.now() + datetime.timedelta(seconds=session.LOOKAHEAD_S))
         if plan.state != schedule_core.SLEEP:
@@ -1007,7 +1021,7 @@ def power_off(from_session=False, off_mode=False):
             return "aborted"
 
     # The wake alarm, LAST: nothing slow may run between this and the halt.
-    wake = next_wake_epoch()
+    wake = next_wake_epoch(low_battery_off)
     clear_wakeup_alarm()
     set_wakeup_alarm(wake)
     log_ok(f"Wake alarm set for {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(wake))} "
@@ -1734,6 +1748,9 @@ def run_session(keep_awake):
         every_10_min=every_10_min,
         read_switches=read_switches if keep_awake else None,
         on_switch_change=on_switch_change,
+        battery_low=(low_battery.Watch(CONTROL_ROOT, BATTERY_CFG, photo_running=takephoto_running, log=log_warn)
+                     if BATTERY_CFG.enabled else None),
+        battery_off=lambda from_session: power_off(from_session=from_session, low_battery_off=True),
         shutdown_enabled=lambda: read_control("shutdown_enabled", "true").lower() == "true",
         log=log_info,
     )
@@ -2189,6 +2206,20 @@ if mode=="QR_PROG":
     #set_Mode(controlsFpath, mode)
     log_info(f"Mode normalised to: {mode}")
 
+# ----- Low battery shutoff (bat_shutoff in the settings, off by default): see low_battery.py.
+# Before the wifi, the camera and any light, so a box that woke up too early costs the battery
+# as little as possible. It looks again at the next scheduled window.
+BATTERY_CFG = low_battery.config(settings)
+try:
+    _battery_low = low_battery.boot_check(CONTROL_ROOT, BATTERY_CFG, may_shut_off=mode in ("ACTIVE", "HI_POW"),
+                                          log=log_info)
+except Exception as e:
+    log_warn(f"Low battery check failed ({e}) -- carrying on.")
+    _battery_low = False
+if _battery_low:
+    power_off(low_battery_off=True)
+    quit()
+
 # ----- Mode kills desktop mode for everything but DEBUG and PARTY   
 configure_display_for_mode(mode)
 
@@ -2204,6 +2235,12 @@ try:
         log_info(f"Hotspot address set to {net_info.HOTSPOT_IP}")
 except Exception as e:
     log_warn(f"Could not set the hotspot address ({e})")
+try:
+    # 6.2.1 and older images shipped the hotspot with a password; the display's QR code says it has none.
+    if net_info.apply_hotspot_open():
+        log_info("Hotspot password removed -- anyone can join it.")
+except Exception as e:
+    log_warn(f"Could not make the hotspot open ({e})")
 
 configure_wifi_for_mode(mode)
 

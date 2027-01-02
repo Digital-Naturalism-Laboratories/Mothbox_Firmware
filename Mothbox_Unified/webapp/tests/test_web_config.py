@@ -355,6 +355,10 @@ check("an unknown power action is 404", (req("GET", "/power/explode")[0], postfo
 def put_settings(text):
     return req("PUT", "/mothbox_settings.csv", text.encode())
 base_csv = on_disk("mothbox_settings.csv")
+code, msg = put_settings(base_csv.replace("bat_shutoffVolts,9.0,", "bat_shutoffVolts,nine,"))
+check("a shutoff voltage that isn't one is refused", (code, "bat_shutoffVolts must be a voltage" in msg), (400, True))
+code, msg = put_settings(base_csv.replace("bat_shutoffVolts,9.0,", "bat_shutoffVolts,11.8,"))
+check("a good one is saved", (code, "bat_shutoffVolts,11.8," in on_disk("mothbox_settings.csv")), (200, True))
 code, msg = put_settings(base_csv.replace("WEB_CONFIG,DEBUG,", "WEB_CONFIG,SOMETIMES,"))
 check("a WEB_CONFIG the firmware doesn't know is refused, with the choices", (code, "OFF, DEBUG or DEBUG_HIPOWER" in msg), (400, True))
 code, msg = put_settings(base_csv.replace("WEB_CONFIG,DEBUG,", "WEB_CONFIG,DEBUG_HIPOWER,"))

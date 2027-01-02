@@ -72,8 +72,10 @@ What differs per board, all handled inside `mothbox_hw.py`:
 
 # Changelog
 
-## 6.2.2 -- web app layout tweaks
+## 6.2.2 -- low battery shutoff, open hotspot, web app layout tweaks
 
+- **Low battery shutoff** (`bat_shutoff`, **off by default**): for a box wired straight to a battery with no protection of its own, like a car battery. Below `bat_shutoffVolts` (default 9.0) the box ends its session the normal way (lights off, final backup, wake alarm) and powers off. It wakes at each scheduled window, and goes straight back to sleep until the battery is up to `bat_restartVolts` (default 10.5); the display says LOW BATTERY: OFF UNTIL 10.5V. **9.0 suits a 12 V lithium-ion pack; a 12 V lead-acid battery needs about 11.8 / 12.4.** Three low readings in a row, a minute apart and never during a photo, are needed. It works in Active and HI POWER, never in Debug or Party. With no voltage sensor it does nothing and the display says NO VOLTAGE SENSOR. All of it is in `low_battery.py`.
+- **The hotspot is open again.** Images up to 6.2.1 shipped it with AccessPopup's built-in password. Every boot now takes that password off the saved hotspot, `webapp/setup_hotspot.sh` stops AccessPopup from putting it back (**run it again on the image master**), and `prepare_image.sh` checks both.
 - **Home page** regrouped: **Basic Setup** (Mothbox settings, Clock -- the two things almost every deployment changes), **Advanced Setup** (Camera settings), **Check** (Light test, Take a test photo, Status), **See Activity** (was "Look back": Photos, Logs).
 - **Mothbox settings editor**: sections now run Time & place, Schedule, Device, WiFi, HI POWER, Cloud upload, then Identity, Web app and any other settings. Only the order changed.
 - **Light test**: the light show is called **Party Mode** (button **Start Party Mode**).

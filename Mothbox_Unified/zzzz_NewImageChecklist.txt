@@ -62,6 +62,8 @@
     a) ONCE per image master, as root:  sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh
        (patches /usr/bin/accesspopup so each box names its own hotspot "mothbox-<box name>". Safe to repeat.
        Re-run it if AccessPopup is ever reinstalled.)
+       NEW in 6.2.2: it also makes the hotspot OPEN (no password). Run it again on a 6.2.1 master: that
+       image shipped with AccessPopup's built-in password.
     b) Reboot, then check:  bash /home/pi/Desktop/Mothbox/scripts/setup_new_image.sh   (section 6 must have no WARN/FAIL)
     c) Phone test in Debug, out of range of the saved wifi networks (or: sudo accesspopup -a): the e-ink shows two
        QR codes. Code 1 joins the hotspot mothbox-<name on the display>; code 2 opens http://10.0.0.1/; both

@@ -255,6 +255,12 @@ def alerts(state_dir=STATE_DIR):
         out.extend(clock_battery.display_alerts(str(state_dir)))
     except Exception as e:
         print(f"[box_info] could not read the clock battery status: {e}")
+    try:
+        import low_battery              # LOW BATTERY: OFF UNTIL 10.5V, NO VOLTAGE SENSOR (only with bat_shutoff on)
+        found = low_battery.display_alerts(str(state_dir))
+        out = found + out if any(a.startswith("LOW") for a in found) else out + found   # why it's off comes first
+    except Exception as e:
+        print(f"[box_info] could not read the low battery status: {e}")
     errs = read_control(state_dir, "schedule_errors.txt", "errors", "")
     if errs:
         out.append("SCHEDULE ERROR: " + errs.replace(",", ", "))

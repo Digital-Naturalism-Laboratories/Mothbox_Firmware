@@ -224,6 +224,15 @@ def validate_settings(rows, tz_file):
     for r in rows[1:]:
         if len(r) >= 2 and r[0].strip() == "timezone" and tzs and r[1].strip() not in tzs:
             raise Rejected(f"Unknown timezone {r[1].strip()!r}.")
+        if len(r) >= 2 and r[0].strip() in ("bat_shutoffVolts", "bat_restartVolts"):
+            import low_battery
+            try:
+                ok = low_battery.MIN_V <= float(r[1].strip()) <= low_battery.MAX_V
+            except ValueError:
+                ok = False
+            if not ok:
+                raise Rejected(f"{r[0].strip()} must be a voltage from {low_battery.MIN_V:g} to "
+                               f"{low_battery.MAX_V:g} (got {r[1].strip()!r}).")
         if len(r) >= 2 and r[0].strip().upper() == "WEB_CONFIG":
             import net_info
             v = r[1].strip().upper().replace("-", "_").replace(" ", "_")

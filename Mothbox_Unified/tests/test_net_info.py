@@ -162,6 +162,27 @@ check("not up: changed but not brought up", (["nmcli", "connection", "up", "Acce
 def boom(cmd): raise OSError("no nmcli")
 check("no nmcli: returns False, does not raise", ni.apply_hotspot_address(run=boom), False)
 
+# ---- hotspot without a password
+def fake_psk(psk, active):
+    def run(cmd):
+        calls.append(cmd)
+        if "802-11-wireless-security.psk" in cmd: return psk + "\n"
+        if "--active" in cmd: return active
+        return ""
+    return run
+REMOVE = ["nmcli", "connection", "modify", "AccessPopup", "remove", "802-11-wireless-security"]
+UP = ["nmcli", "connection", "up", "AccessPopup"]
+calls.clear()
+check("the built-in password is removed, and an active hotspot restarted after that",
+      (ni.apply_hotspot_open(run=fake_psk("lunaluna", "AccessPopup\n")), calls.index(REMOVE) < calls.index(UP)), (True, True))
+check("nmcli is asked to show the password (-s), or it would answer <hidden>", calls[0][:2], ["nmcli", "-s"])
+for what, psk in (("open already", ""), ("somebody's own password", "my-own-password")):
+    calls.clear()
+    check(f"{what}: untouched", (ni.apply_hotspot_open(run=fake_psk(psk, "AccessPopup\n")), len(calls)), (False, 1))
+calls.clear()
+check("not up: changed, not started", (ni.apply_hotspot_open(run=fake_psk("lunaluna", "Radio snack\n")), UP in calls), (True, False))
+check("no nmcli: does not raise", ni.apply_hotspot_open(run=boom), False)
+
 # --- WEB_CONFIG: which modes run the web app
 check("default (missing): Debug only", [ni.web_app_enabled(None, m) for m in ("DEBUG", "HI_POW", "PARTY", "ACTIVE")], [True, False, False, False])
 check("DEBUG", [ni.web_app_enabled("DEBUG", m) for m in ("DEBUG", "HI_POW", "PARTY")], [True, False, False])

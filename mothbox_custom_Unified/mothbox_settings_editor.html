@@ -498,6 +498,26 @@
       </div>
       </div>
       </div>
+
+      <div class="field">
+        <label class="lbl" for="f-bat_shutoff">Low battery shutoff</label>
+        <div class="seg" id="f-bat_shutoff" data-key="bat_shutoff"></div>
+        <p class="hint">For a battery with no protection of its own, such as a car battery. When the voltage drops too low, the Mothbox finishes up and turns itself off. It checks again at every scheduled start, and runs once the battery has recovered. Leave this off if your battery or charge controller already has a cutoff. It needs a voltage sensor: every Mothbox Pro has one, and a DIY only if you added an INA260. It never turns off a box in Debug or Party mode.</p>
+      </div>
+      <div class="twocol" id="wrap-bat_shutoff-volts" hidden>
+        <div class="field">
+          <label class="lbl" for="f-bat_shutoffVolts">Turn off below (V)</label>
+          <input type="number" id="f-bat_shutoffVolts" data-key="bat_shutoffVolts" step="0.1" min="6" max="30">
+          <p class="hint">9.0 suits a 12 V lithium-ion pack. <b>For a 12 V car (lead-acid) battery use about 11.8</b>: 9 V would already damage it.</p>
+          <div class="fielderr" id="e-bat_shutoffVolts"></div>
+        </div>
+        <div class="field">
+          <label class="lbl" for="f-bat_restartVolts">Run again at (V)</label>
+          <input type="number" id="f-bat_restartVolts" data-key="bat_restartVolts" step="0.1" min="6" max="30">
+          <p class="hint">A battery&rsquo;s voltage springs back a little as soon as the box is off, so set this clearly higher: 10.5 for 12 V lithium-ion, about 12.4 for a 12 V car battery.</p>
+          <div class="fielderr" id="e-bat_restartVolts"></div>
+        </div>
+      </div>
     </section>
 
     <section>
@@ -899,6 +919,9 @@ const DEFAULTS = [
   ["bat_Wh", "142", " this is the watt-hours of power the battery is rated for - for talentcell pb1202b it is 142 - if your battery only have amp-hours you can multiply Ah by the voltage to get watt hours  "],
   ["bat_80perVolts", "12.0", " this is the voltage of the battery when its about 80 percent full (This helps you calibrate the overal battery percent meter for different batteries)"],
   ["bat_20perVolts", "10.5", " this is the voltage of the battery when it is about 20 percent full"],
+  ["bat_shutoff", "False", " True turns the Mothbox off before it drains the battery too far - for a battery with no protection of its own (like a car battery). It shuts down below bat_shutoffVolts and checks again at every scheduled start. Off by default. Needs a voltage sensor (every Pro has one)"],
+  ["bat_shutoffVolts", "9.0", " low battery shutoff: shut down below this many volts. 9.0 suits a 12 V lithium-ion pack. For a 12 V lead-acid (car) battery use about 11.8"],
+  ["bat_restartVolts", "10.5", " low battery shutoff: run again once the battery is back up to this many volts. Must be higher than bat_shutoffVolts. For a 12 V lead-acid (car) battery use about 12.4"],
   ["wifissid", "examplessid", " wifi network to add: the Mothbox joins and saves it at its next Debug/Party/HI POWER start-up; then resets this to examplessid"],
   ["wifipass", "examplepass", " that network's password (required: open networks are not supported). Reset to examplepass once the network is saved"],
   ["hi_power_always", "False", " True runs the box in HI POWER (wifi on - never sleeps) whenever the Active switch is on - like a Pro with its HI switch on. For a Mothbox DIY - which has no HI switch. Uses much more battery"],
@@ -927,7 +950,7 @@ const DEFAULTS = [
    loaded file lands in the "Other settings" section as a text box. */
 const HANDLED = new Set(["autoname", "name", "timezone", "autoSystemTime", "manualTime",
   "runtime", "weekday", "hour", "minute", "bat_voltage", "bat_Wh",
-  "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "photo_interval",
+  "bat_80perVolts", "bat_20perVolts", "bat_shutoff", "bat_shutoffVolts", "bat_restartVolts", "wifissid", "wifipass", "photo_interval",
   "backup_interval", "hardware", "gps", "rtc_battery", "second", "device_type",
   "hi_power_always", "cloud_upload", "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG",
   "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
@@ -1112,7 +1135,7 @@ function escapeHtml(s) {
  * ------------------------------------------------------------------ */
 function buildStaticControls() {
   /* boolean segmented controls */
-  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
+  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"], ["f-bat_shutoff", "bat_shutoff"]].forEach(([id, key]) => {
     const box = $(id);
     box.innerHTML = "";
     [["True", "Yes"], ["False", "No"]].forEach(([val, label]) => {
@@ -1171,7 +1194,7 @@ function buildStaticControls() {
 
   /* plain text / number fields */
   ["name", "timezone", "manualTime", "runtime", "photo_interval", "backup_interval", "hardware",
-   "rtc_battery", "bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts",
+   "rtc_battery", "bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts", "bat_shutoffVolts", "bat_restartVolts",
    "wifissid", "wifipass", "cloud_service", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret",
    "cloud_when", "cloud_interval", "cloud_bwlimit", "WEB_CONFIG"].forEach((key) => {
     const el = $("f-" + key);
@@ -1269,7 +1292,7 @@ function doRefresh(skipEl) {
   const errors = [];
 
   /* --- booleans --- */
-  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"]].forEach(([id, key]) => {
+  [["f-autoname", "autoname"], ["f-autoSystemTime", "autoSystemTime"], ["f-hi_power_always", "hi_power_always"], ["f-cloud_upload", "cloud_upload"], ["f-gps", "gps"], ["f-bat_shutoff", "bat_shutoff"]].forEach(([id, key]) => {
     const v = getVal(key);
     const on = isTrue(v);
     $(id).querySelectorAll("button").forEach((b) => {
@@ -1299,7 +1322,7 @@ function doRefresh(skipEl) {
     fieldErr("e-WEB_CONFIG", IS_WEB_APP && $("f-WEB_CONFIG").value === "OFF"
       ? "Off also turns off these pages: after the next restart, settings can only be changed on the SD card." : "");
   }
-  ["bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts", "wifissid", "wifipass", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret", "cloud_interval", "cloud_bwlimit"]
+  ["bat_voltage", "bat_Wh", "bat_80perVolts", "bat_20perVolts", "bat_shutoffVolts", "bat_restartVolts", "wifissid", "wifipass", "cloud_url", "cloud_bucket", "cloud_region", "cloud_user", "cloud_password", "cloud_api_key", "cloud_api_secret", "cloud_interval", "cloud_bwlimit"]
     .forEach((k) => setInput("f-" + k, getVal(k), skipEl));
   setCloudSelect("f-cloud_service", cloudService(getVal("cloud_service")), skipEl);
   setInput("f-cloud_when", getVal("cloud_when").toLowerCase() === "anytime" ? "anytime" : "between_windows", skipEl);
@@ -1441,6 +1464,19 @@ function doRefresh(skipEl) {
   });
   if (!isNaN(bat.bat_80perVolts) && !isNaN(bat.bat_20perVolts) && bat.bat_80perVolts <= bat.bat_20perVolts) {
     fieldErr("e-bat_80perVolts", "The 80% voltage has to be higher than the 20% voltage.", errors);
+  }
+
+  /* --- low battery shutoff (low_battery.py has the same limits) --- */
+  const shutoffOn = isTrue(getVal("bat_shutoff"));
+  $("wrap-bat_shutoff-volts").hidden = !shutoffOn;
+  const cut = {};
+  ["bat_shutoffVolts", "bat_restartVolts"].forEach((k) => {
+    cut[k] = getVal(k) === "" ? NaN : numOf(getVal(k));
+    const present = hasRow(k) || touched.has(k);
+    fieldErr("e-" + k, present && !(cut[k] >= 6 && cut[k] <= 30) ? "Enter a voltage from 6 to 30 (use a dot for decimals, not a comma)." : "", errors);
+  });
+  if (shutoffOn && cut.bat_restartVolts < cut.bat_shutoffVolts + 0.5) {
+    fieldErr("e-bat_restartVolts", "This has to be at least 0.5 V higher than the voltage it turns off at.", errors);
   }
 
   /* --- wifi --- */

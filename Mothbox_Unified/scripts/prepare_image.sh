@@ -89,10 +89,19 @@ for f in /etc/NetworkManager/system-connections/*; do
     *) warn "not a connection file (editor/temp leftover?): $f" ;;
   esac
 done
-AP=$(nmcli -s -g 802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk \
-     connection show AccessPopup 2>/dev/null | tr '\n' ' ')
+AP=$(nmcli -g 802-11-wireless.ssid connection show AccessPopup 2>/dev/null | tr -d '\r\n')
 if [ -n "$AP" ]; then
-  ok "hotspot profile AccessPopup: $AP(ssid, security, password)"
+  # Open on purpose: the e-ink's QR code says "no password". (The 6.2.1 image shipped with one by mistake.)
+  if [ -n "$(nmcli -g 802-11-wireless-security.key-mgmt connection show AccessPopup 2>/dev/null)" ]; then
+    nmcli connection modify AccessPopup remove 802-11-wireless-security 2>/dev/null
+    if [ -n "$(nmcli -g 802-11-wireless-security.key-mgmt connection show AccessPopup 2>/dev/null)" ]; then
+      warn "THE HOTSPOT STILL HAS A PASSWORD and it could not be removed -- do not clone this card yet"
+    else
+      ok "the hotspot had a password -- removed, anyone can join it"
+    fi
+  else
+    ok "the hotspot has no password"
+  fi
 else
   warn "no working AccessPopup hotspot profile -- boxes away from known wifi will have no hotspot"
 fi
@@ -112,6 +121,11 @@ if grep -q "hotspot_ssid.txt" /usr/bin/accesspopup 2>/dev/null; then
   ok "accesspopup reads the per-box hotspot name"
 else
   warn "every box would share one hotspot name -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
+fi
+if grep -q 'nmcli device wifi hotspot .*remove 802-11-wireless-security.*connection up' /usr/bin/accesspopup 2>/dev/null; then
+  ok "accesspopup creates the hotspot without a password"
+else
+  warn "accesspopup would put the password back on the hotspot -- run: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
 fi
 if [ -f /etc/NetworkManager/dnsmasq-shared.d/mothbox-portal.conf ]; then
   warn "old captive-portal DNS file present -- remove it: sudo bash /home/pi/Desktop/Mothbox/webapp/setup_hotspot.sh"
@@ -187,6 +201,13 @@ case "${WCFG:-DEBUG}" in
   DEBUG_HIPOWER) warn "WEB_CONFIG = DEBUG_HIPOWER ships to every box: the web app also runs in HI POWER, on whatever network a box joins" ;;
   *) warn "WEB_CONFIG = $WCFG is not OFF, DEBUG or DEBUG_HIPOWER -- boxes will treat it as DEBUG" ;;
 esac
+
+hdr "Low battery shutoff"
+if grep -qiE "^bat_shutoff, *(true|1|yes|on) *," "$FAT/mothbox_settings.csv"; then
+  warn "bat_shutoff is ON and would ship to every box -- it should be False (re-rsync mothbox_custom_Unified)"
+else
+  ok "off (the default)"
+fi
 
 hdr "Clock coin cell"
 CELL=$(grep -E "^rtc_battery," "$FAT/mothbox_settings.csv" | cut -d, -f2 | tr -d ' \r')

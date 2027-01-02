@@ -61,6 +61,24 @@ SCENARIOS = {
     # gpsd reports a device (as on boxes with a serial port in its config, GPS or not):
     # gps off (the default) must skip GPS.py and its 10 s wait; gps on must read it
     "gps_off": dict(start=(2026, 11, 5, 18, 56), csv={"runtime": "60"}, gpsd_devices=1, stop_after_s=600),
+    # low battery shutoff. volts = [(from this many minutes after the boot, voltage), ...]
+    "bat_off_setting": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60"}, volts=[(0, 8.0)]),
+    "bat_session": dict(start=(2026, 11, 5, 19, 5), csv={"runtime": "60", "bat_shutoff": "True"},
+                        volts=[(0, 11.0), (10, 8.8), (11, 11.0), (20, 8.8)]),
+    "bat_waiting": dict(start=(2026, 11, 5, 20, 58), csv={"runtime": "60", "bat_shutoff": "True"}, volts=[(0, 9.9)],
+                        state={"low_battery.txt": "latched=1\nvolts=8.80\nrestart=10.5\nproblem=\n"}),
+    "bat_back": dict(start=(2026, 11, 5, 20, 58), csv={"runtime": "60", "bat_shutoff": "True"}, volts=[(0, 11.5)],
+                     state={"low_battery.txt": "latched=1\nvolts=8.80\nrestart=10.5\nproblem=\n"}),
+    # the next window is 5 min away: normally the box would stay up for it
+    "bat_gap": dict(start=(2026, 11, 5, 19, 30), csv={"hour": "19;20", "runtime": "55", "bat_shutoff": "True"},
+                    volts=[(0, 11.0), (20, 8.8)]),
+    "bat_hipower": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "bat_shutoff": "True"}, switches={"HI": 1},
+                        hw_reads=[HI_ON] * 5000, volts=[(0, 12.0), (60, 8.5)]),
+    "bat_always_on": dict(start=(2026, 11, 5, 12, 0), csv={"hour": "0", "runtime": "1440", "bat_shutoff": "True"},
+                          volts=[(0, 8.0)]),
+    "bat_debug": dict(start=(2026, 11, 5, 12, 0), csv={"bat_shutoff": "True"}, switches={"Debug": 1}, volts=[(0, 8.0)]),
+    "bat_no_sensor": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "bat_shutoff": "True"}, volts=[(0, -1.0)]),
+    "bat_usb_power": dict(start=(2026, 11, 5, 19, 30), csv={"runtime": "60", "bat_shutoff": "True"}, volts=[(0, 0.9)]),
     "gps_on": dict(start=(2026, 11, 5, 18, 56), csv={"runtime": "60", "gps": "True"}, gpsd_devices=1,
                    stop_after_s=600),
 }
@@ -122,6 +140,9 @@ def child(name, out_path):
     switches = {"Active": 1, "Debug": 0, "HI": 0, "U1": 0, "C1": 0}
     switches.update(sc.get("switches", {}))
     write("/var/lib/mothbox/state/switches.txt", "".join(f"{k}={v}\n" for k, v in switches.items()))
+
+    for f, text in sc.get("state", {}).items():
+        write("/var/lib/mothbox/state/" + f, text)
 
     # ---- open() and os.* that take paths -----------------------------------------
     real_open = builtins.open
@@ -285,7 +306,13 @@ def child(name, out_path):
     reads = list(sc.get("hw_reads", []))
     def read_switches():
         return dict(reads.pop(0)) if reads else dict(switches)
+    boot = clock[0]
+    def read_power():
+        v = [v for m, v in sc.get("volts", [(0, -1.0)]) if clock[0] - boot >= m * 60][-1]
+        rec("volts", str(v))
+        return {"voltage_v": v, "current_a": 0.5, "sensor": "ina219"}
     module("mothbox_hw",
+           read_power=read_power,
            detect_hardware=lambda *a, **kw: {"hardware": "pro", "detected_by": "dry run",
                                              "i2c_found": [0x20, 0x21], "voltage_sensor": "ina219",
                                              "light_sensor": "ltr-f216a"},
@@ -349,6 +376,7 @@ def child(name, out_path):
         "schedule_errors": "/var/lib/mothbox/state/schedule_errors.txt",
         "hours": "/var/lib/mothbox/state/hours.txt",
         "runtime": "/var/lib/mothbox/state/runtime.txt",
+        "low_battery": "/var/lib/mothbox/state/low_battery.txt",
         "run_session": "/run/mothbox_session",
         "run_health": "/run/mothbox_health",
     }.items()}
@@ -575,6 +603,59 @@ def main():
         check("always_on: no wake alarm needed", find(r, "alarm", ""), [])
         check("always_on: the display says the session never ends",
               r["files"]["session"].splitlines()[:2], ["phase=active", "session_end=-1"])
+
+    halts = lambda r: [e[0][:11] for e in find(r, "system", "shutdown -h now")]
+    if want("bat_off_setting"):
+        r = run("bat_off_setting", verbose)
+        check("bat_off_setting: off by default -- 8 V changes nothing and the sensor is never read",
+              (states(r), halts(r), find(r, "volts", ""), r["files"]["low_battery"]),
+              (["booting", "active", "shutting_down"], ["11-05 19:59"], [], None))
+    if want("bat_session"):
+        r = run("bat_session", verbose)
+        check("bat_session: a dip of a minute is ignored; a low battery ends the session after 3 readings",
+              (states(r), halts(r)), (["booting", "active", "shutting_down"], ["11-05 19:27"]))
+        check("bat_session: photos are backed up first",
+              last_index(r, "cmd", "Backup_Files.py --final") < last_index(r, "alarm"), True)
+        check("bat_session: lights off", last_index(r, "cmd", "Attract_Off.py") > 0, True)
+        check("bat_session: remembered", r["files"]["low_battery"].splitlines()[::2], ["latched=1", "restart=10.5"])
+        halted_cleanly(r, "bat_session", (epoch(2026, 11, 5, 20, 58), "20:58 for the 21:00 window"))
+    if want("bat_waiting"):
+        r = run("bat_waiting", verbose)
+        check("bat_waiting: 9.9 V is above 9.0 but not back to 10.5 -> straight back to sleep",
+              (r["ended"], states(r)), ("exit(None)", ["booting", "shutting_down"]))
+        check("bat_waiting: no lights, no blinks, no camera, no wifi",
+              [find(r, *x) for x in (("hw", "attract_on"), ("cmd", "blink_standby"), ("cmd", "rpicam"), ("cmd", "powerup_wifi"))],
+              [[]] * 4)
+        check("bat_waiting: the screen is drawn", len(find(r, "popen", "UpdateDisplay.py")), 1)
+        halted_cleanly(r, "bat_waiting", (epoch(2026, 11, 5, 22, 58), "22:58, the window after this one"))
+    if want("bat_back"):
+        r = run("bat_back", verbose)
+        check("bat_back: back at 11.5 V -> the 21:00 window runs as usual",
+              (states(r), halts(r), r["files"]["low_battery"].splitlines()[0]),
+              (["booting", "waiting", "active", "shutting_down"], ["11-05 21:59"], "latched=0"))
+    if want("bat_gap"):
+        r = run("bat_gap", verbose)
+        check("bat_gap: powers off even though the next window is minutes away", (len(halts(r)), states(r)[-1]), (1, "shutting_down"))
+        check("bat_gap: never comes back on by itself in this boot", len(find(r, "hw", "attract_on")), 1)
+    if want("bat_hipower"):
+        r = run("bat_hipower", verbose)
+        check("bat_hipower: HI POWER goes off too, between windows", halts(r), ["11-05 20:32"])
+        check("bat_hipower: nothing to back up from a dark box, and it wakes for 21:00",
+              r["files"]["nextwake"], "nextwake=" + epoch(2026, 11, 5, 20, 58))
+    if want("bat_always_on"):
+        r = run("bat_always_on", verbose)
+        check("bat_always_on: a schedule with no gaps looks again in an hour",
+              (r["ended"], int(r["files"]["nextwake"].split("=")[1]) - int(epoch(2026, 11, 5, 13, 0)) < 300), ("exit(None)", True))
+    if want("bat_debug"):
+        r = run("bat_debug", verbose)
+        check("bat_debug: Debug is never shut off, so a wrong setting can be fixed",
+              (states(r), halts(r), r["files"]["low_battery"].splitlines()[0]), (["booting", "debug"], [], "latched=0"))
+    for name, problem in (("bat_no_sensor", "problem=no_reading"), ("bat_usb_power", "problem=")):
+        if want(name):
+            r = run(name, verbose)
+            check(f"{name}: the session runs to its normal end",
+                  (states(r), halts(r), r["files"]["low_battery"].splitlines()[-1]),
+                  (["booting", "active", "shutting_down"], ["11-05 19:59"], problem))
 
     if want("debug"):
         r = run("debug", verbose)

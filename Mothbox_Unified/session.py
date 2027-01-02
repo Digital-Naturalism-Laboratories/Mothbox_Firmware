@@ -184,7 +184,7 @@ def run(plan_at, now, set_state, on_activate, on_deactivate, power_off,
         keep_awake=False, every_10_min=None, read_switches=None, on_switch_change=None,
         shutdown_enabled=lambda: True, sleep=time.sleep, log=print,
         poll_s=30, lookahead_s=LOOKAHEAD_S, refresh_s=600, switch_check_s=60,
-        switch_off_confirm=3, max_polls=None):
+        switch_off_confirm=3, max_polls=None, battery_low=None, battery_off=None):
     """
     Keep the box in step with the schedule until it powers off.
 
@@ -205,6 +205,10 @@ def run(plan_at, now, set_state, on_activate, on_deactivate, power_off,
                          HI POWER: leave when the switches stop selecting it --
                          only after switch_off_confirm reads in a row, so one bad
                          I2C read (which falls back to plain ACTIVE) can't do it
+    battery_low(), battery_off(from_session)
+                         the optional low battery shutoff (low_battery.py): once
+                         battery_low() says True the box powers off, window or not,
+                         HI POWER too. battery_off is power_off for that case.
     shutdown_enabled()   False once DebugMode.py has been run by hand: leave the
                          box exactly as it is and stop managing it
 
@@ -215,7 +219,7 @@ def run(plan_at, now, set_state, on_activate, on_deactivate, power_off,
     dying here would leave the box awake and dark for good. A power_off that
     raises counts as "stayed up" and is simply tried again on the next poll.
 
-    Returns why it stopped: "powered_off", "switch_changed",
+    Returns why it stopped: "powered_off", "low_battery", "switch_changed",
     "shutdown_disabled", or "max_polls" (tests).
     """
     def safely(what, fn, *args):
@@ -235,6 +239,13 @@ def run(plan_at, now, set_state, on_activate, on_deactivate, power_off,
         if not shutdown_enabled():
             log("[session] shutdown disabled (DebugMode.py was run) -- leaving the box as it is")
             return "shutdown_disabled"
+
+        if battery_low is not None and safely("the battery check", battery_low):
+            log("[session] the battery is low -- powering off to protect it")
+            set_state(SHUTTING_DOWN)
+            if safely("powering off", battery_off, state == ACTIVE) == "powered_off":
+                return "low_battery"
+            state = SHUTTING_DOWN       # it failed: the schedule carries on below, and the next check tries again
 
         try:
             plan = plan_at(now() + _dt.timedelta(seconds=lookahead_s))

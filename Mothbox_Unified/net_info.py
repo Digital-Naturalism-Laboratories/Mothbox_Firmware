@@ -337,6 +337,42 @@ def apply_hotspot_address(ip=HOTSPOT_IP, run=None):
         return False
 
 
+# ------------------------------------------------------------- hotspot without a password
+#
+# The hotspot is open on purpose: anyone at the box can join, and the display's QR code says "no
+# password". Images up to 6.2.1 shipped a saved profile with AccessPopup's built-in password, and
+# accesspopup put it back whenever it created the profile again (webapp/setup_hotspot.sh fixes the
+# script; this fixes the saved profile at every boot). Only that built-in password is removed: a
+# password somebody chose for their own box stays.
+
+SHIPPED_HOTSPOT_PASSWORD = "lunaluna"
+
+
+def apply_hotspot_open(run=None):
+    """
+    Take the built-in password off the saved hotspot profile. Called by Scheduler.py at boot; never
+    raises. A hotspot that is up is brought up again, so it applies straight away.
+    Returns True if the profile was changed.
+    """
+    def sh(cmd):
+        if run:
+            return run(cmd)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+
+    try:
+        # -s: without it nmcli prints <hidden> instead of the password
+        psk = sh(["nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show", HOTSPOT_PROFILE]).strip()
+        if psk != SHIPPED_HOTSPOT_PASSWORD:
+            return False                     # open already, no profile yet, or somebody's own password
+        sh(["nmcli", "connection", "modify", HOTSPOT_PROFILE, "remove", "802-11-wireless-security"])
+        active = sh(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"]).splitlines()
+        if HOTSPOT_PROFILE in [a.strip() for a in active]:
+            sh(["nmcli", "connection", "up", HOTSPOT_PROFILE])
+        return True
+    except Exception:
+        return False
+
+
 RESCAN_TIMER = "AccessPopup.timer"   # AccessPopup's every-2-minutes "is a saved network in range?" check
 
 

@@ -27,6 +27,7 @@ sys.path.insert(0, HERE)
 
 import display_render as dr
 import box_info
+import low_battery
 from box_info import read_control, read_settings, battery_percent, count_photos, read_power, _float
 
 CACHE_PHOTOS_S = 120                    # os.walk over thousands of photos is slow on an SD card
@@ -253,6 +254,9 @@ def gather(state_dir, settings_csv, now=None, power=READ, photos=READ, drives=RE
             power_rows.append(["Battery", f"{pct:.0f} %"])
     else:
         power_rows.append(["Input voltage", "no reading"])
+    shutoff = low_battery.config(settings)
+    power_rows.append(["Low battery shutoff", f"below {shutoff.off_v:g} V, back on at {shutoff.on_v:g} V"
+                       if shutoff.enabled else "off"])
     if sensors is READ:
         sensors = read_sensors()
     sensors = sensors or {}

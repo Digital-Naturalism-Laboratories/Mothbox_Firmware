@@ -44,8 +44,8 @@ ordinary firmware (Python standard library only: no new packages, no systemd uni
 
 **Decisions left open for the maintainer** (all can be changed without touching the image):
 
-- The hotspot is **open** (no WPA password): the `accesspopup` script removes the password on purpose. The optional PIN
-  protects the web app, not the network. A WPA hotspot would need that script changed and the display/QR code to show a password.
+- The hotspot is **open** (no WPA password): `setup_hotspot.sh` and every boot take AccessPopup's built-in password off. The optional PIN
+  protects the web app, not the network. A WPA hotspot would need those changed and the display/QR code to show a password.
 - The PIN is plain text on the boot partition and travels over plain http. It stops casual access only.
 
 ## Using it
@@ -135,7 +135,7 @@ reports. To change the priority you only change the NetworkManager side:
 ## Other decisions
 
 - **Access: an optional PIN, off by default.** The hotspot is an *open* network (the
-  `accesspopup` script strips its password) and the box also joins shared wifi, so
+  box takes AccessPopup's password off) and the box also joins shared wifi, so
   without a PIN anyone who can reach the box can change its settings. Open
   **Web app PIN** on the home page to set one (4-8 digits, so a phone's number pad
   works); change it or turn it off (leave the new PIN blank) on the same page.
@@ -430,5 +430,5 @@ worked and Firefox hung; whether this permission is the cause there was still be
 ## Later
 
 Test photo outside Debug mode (see above), optional `wifi_priority` setting, a unique hostname
-per box (`mothbox-<name>.local`), a password on the hotspot itself (the `accesspopup` script removes
-it by design).
+per box (`mothbox-<name>.local`), a password on the hotspot itself (it is open
+by design).
