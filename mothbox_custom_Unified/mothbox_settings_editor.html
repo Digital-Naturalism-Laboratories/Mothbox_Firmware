@@ -1102,13 +1102,14 @@ function loadText(text, filename) {
   });
 
   const knownKeys = new Set(DEFAULTS.map((d) => d[0].toLowerCase()));
-  const missing = DEFAULTS.map((d) => d[0]).filter((k) => !seen.has(k.toLowerCase()));
-  if (missing.length) problems.push("Not in this file, so the Mothbox falls back to its built-in defaults: <code>" + missing.map(escapeHtml).join("</code>, <code>") + "</code>. Edit any of them here to add them to the file.");
+  /* No device_type just means nobody has chosen the device yet (the stock file has none): not worth a note. */
+  const missing = DEFAULTS.map((d) => d[0]).filter((k) => k !== "device_type" && !seen.has(k.toLowerCase()));
+  if (missing.length) problems.push("These settings are newer than your settings file, so the Mothbox uses its normal values for them: <code>" + missing.map(escapeHtml).join("</code>, <code>") + "</code>. That is fine, and you don't have to do anything. If you change one of them here, it is added to the file.");
 
   loadedName = filename || "mothbox_settings.csv";
   touched = new Set();
   $("loaderrors").innerHTML = problems.length
-    ? '<div class="msg warn"><strong>Notes about the file you opened:</strong><ul style="margin:.4rem 0 0;padding-left:1.1rem">' +
+    ? '<div class="msg warn"><strong>Notes about your settings file:</strong><ul style="margin:.4rem 0 0;padding-left:1.1rem">' +
       problems.map((p) => "<li>" + p + "</li>").join("") + "</ul></div>"
     : "";
   /* From the web app there is no file to talk about: the form appearing says it loaded. */
