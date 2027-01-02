@@ -44,20 +44,41 @@ def load_device_from_settings(path=SETTINGS_CSV):
     """
     try:
         import csv
-        import json
         with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
-            for row in csv.reader(f):
-                if len(row) >= 2 and row[0].strip().lower() == "device_type":
-                    value = row[1].strip()
-                    if not value:
-                        return None
-                    device = json.loads(value)
-                    if isinstance(device, dict) and device.get("deviceTypeID"):
-                        return {k: device[k] for k in DEVICE_FIELDS if k in device}
-                    return None
+            rows = {r[0].strip().lower(): r[1].strip() for r in csv.reader(f) if len(r) >= 2}
+        value = rows.get("device_type")
+        if not value:
+            return None
+        device = json.loads(value)
+        if isinstance(device, dict) and device.get("deviceTypeID"):
+            device = {k: device[k] for k in DEVICE_FIELDS if k in device}
+            device["customFields"] = {**_custom_fields(device), **hardware_fields(rows)}
+            return device
     except Exception as e:
         print(f"[mothbox_exif] could not read device_type from {path} ({e!r})")
     return None
+
+
+def _custom_fields(device):
+    fields = device.get("customFields")
+    return fields if isinstance(fields, dict) else {}
+
+
+def hardware_fields(rows):
+    """
+    The box's own hardware settings, for the device's customFields. `rows` is {setting (lower
+    case): value}. The settings editor stores the same three in device_type; taking them from
+    their own rows here keeps photos right after the CSV was edited by hand. Rows that are
+    missing are left out.
+    """
+    out = {}
+    if rows.get("hardware"):
+        out["mothboxHardware"] = rows["hardware"].lower()
+    if rows.get("rtc_battery"):
+        out["clockBattery"] = rows["rtc_battery"].lower()
+    if rows.get("gps"):
+        out["gpsModule"] = rows["gps"].lower() in ("true", "1", "yes", "on")
+    return out
 
 
 def device_type_id(body_model):
@@ -325,8 +346,12 @@ def build_exif_dict(*, metadata, requested_exposure_us, image_size, capture_time
         comment["capture"]["pseudo_global_shutter"] = {k: pseudo_global[k] for k in keep if k in pseudo_global}
     if device:
         # The whole device description from the settings editor: type, hardware version,
-        # attractors, targets and sensors, so the photo says what took it.
-        comment["device"] = device
+        # attractors, targets and sensors, so the photo says what took it. With the board the
+        # firmware is really running on: the setting is usually just "auto".
+        comment["device"] = dict(device)
+        board = (device_type_id(body) or "").replace("mothbox-", "")
+        if board:
+            comment["device"]["customFields"] = {**_custom_fields(device), "mothboxHardware": board}
     if lat is not None and lon is not None:
         comment["gps"] = {"lat": _r(lat, 6), "lon": _r(lon, 6)}
     exif[piexif.ExifIFD.UserComment] = piexif.helper.UserComment.dump(

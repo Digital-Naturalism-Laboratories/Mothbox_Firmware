@@ -392,8 +392,54 @@
     </section>
 
     <section>
+      <h2>Identity</h2>
+      <p class="sechint">What this Mothbox is called, on its display and in its data folders.</p>
+
+      <div class="field">
+        <label class="lbl" for="f-autoname">Auto-generate name</label>
+        <div class="seg" id="f-autoname" data-key="autoname"></div>
+        <p class="hint">On: the Mothbox invents a unique name for itself. Off: it uses the name below.</p>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="f-name">Mothbox name</label>
+        <input type="text" id="f-name" data-key="name" autocomplete="off" spellcheck="false">
+        <p class="hint">Letters, numbers, hyphens and underscores only &mdash; it becomes part of folder names.</p>
+        <div class="fielderr" id="e-name"></div>
+      </div>
+    </section>
+
+    <section>
       <h2>Device</h2>
       <p class="sechint">What this Mothbox is built from. It is written into every photo, so the data always says which device, attractors, targets and sensors took it.</p>
+
+      <div class="field" id="wrap-hardware">
+        <label class="lbl" for="f-hardware">Mothbox hardware</label>
+        <select id="f-hardware" data-key="hardware">
+          <option value="auto">Auto-detect (recommended)</option>
+          <option value="pro">Mothbox Pro (custom PCB)</option>
+          <option value="diy">Mothbox DIY (relay HAT)</option>
+        </select>
+        <p class="hint">The firmware works out which box it is running on at every boot by looking for the Pro PCB&rsquo;s switch chips. Only force this if a box is misidentified.</p>
+        <div class="fielderr" id="e-hardware"></div>
+      </div>
+
+      <div class="field" id="wrap-rtc_battery">
+        <label class="lbl" for="f-rtc_battery">Clock battery (coin cell)</label>
+        <select id="f-rtc_battery" data-key="rtc_battery">
+          <option value="" disabled>Choose the coin cell fitted to this box</option>
+          <option value="rechargeable">Rechargeable (ML2020 / ML2032, the official Pi battery) &mdash; charged</option>
+          <option value="regular">Regular, non-rechargeable (CR2032) &mdash; never charged</option>
+        </select>
+        <p class="hint">The coin cell keeps the clock, and so every scheduled wake-up, running while the main battery is unplugged. A rechargeable cell must be charged or it slowly runs down; a regular cell must <b>never</b> be charged (it can swell or leak). Pick the one actually in the box. The display warns if the cell is low, missing, or the clock lost power.</p>
+        <div class="fielderr" id="e-rtc_battery"></div>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="f-gps">GPS module installed</label>
+        <div class="seg" id="f-gps" data-key="gps"></div>
+        <p class="hint">Only turn this on if you have added a GPS module. The box then reads it at every boot for its location (written into each photo) and the time. Off skips GPS entirely and saves about 10 seconds every boot.</p>
+      </div>
 
       <div class="field">
         <label class="lbl" for="f-devtype">Device type</label>
@@ -649,52 +695,6 @@
         </div>
       </div>
       </div>
-      </div>
-    </section>
-
-    <section>
-      <h2>Identity</h2>
-      <p class="sechint">Which Mothbox this is, and what it calls itself in its data folders.</p>
-
-      <div class="field" id="wrap-hardware">
-        <label class="lbl" for="f-hardware">Mothbox hardware</label>
-        <select id="f-hardware" data-key="hardware">
-          <option value="auto">Auto-detect (recommended)</option>
-          <option value="pro">Mothbox Pro (custom PCB)</option>
-          <option value="diy">Mothbox DIY (relay HAT)</option>
-        </select>
-        <p class="hint">The firmware works out which box it is running on at every boot by looking for the Pro PCB&rsquo;s switch chips. Only force this if a box is misidentified.</p>
-        <div class="fielderr" id="e-hardware"></div>
-      </div>
-
-      <div class="field">
-        <label class="lbl" for="f-gps">GPS module installed</label>
-        <div class="seg" id="f-gps" data-key="gps"></div>
-        <p class="hint">Only turn this on if you have added a GPS module. The box then reads it at every boot for its location (written into each photo) and the time. Off skips GPS entirely and saves about 10 seconds every boot.</p>
-      </div>
-
-      <div class="field" id="wrap-rtc_battery">
-        <label class="lbl" for="f-rtc_battery">Clock battery (coin cell)</label>
-        <select id="f-rtc_battery" data-key="rtc_battery">
-          <option value="" disabled>Choose the coin cell fitted to this box</option>
-          <option value="rechargeable">Rechargeable (ML2020 / ML2032, the official Pi battery) &mdash; charged</option>
-          <option value="regular">Regular, non-rechargeable (CR2032) &mdash; never charged</option>
-        </select>
-        <p class="hint">The coin cell keeps the clock, and so every scheduled wake-up, running while the main battery is unplugged. A rechargeable cell must be charged or it slowly runs down; a regular cell must <b>never</b> be charged (it can swell or leak). Pick the one actually in the box. The display warns if the cell is low, missing, or the clock lost power.</p>
-        <div class="fielderr" id="e-rtc_battery"></div>
-      </div>
-
-      <div class="field">
-        <label class="lbl" for="f-autoname">Auto-generate name</label>
-        <div class="seg" id="f-autoname" data-key="autoname"></div>
-        <p class="hint">On: the Mothbox invents a unique name for itself. Off: it uses the name below.</p>
-      </div>
-
-      <div class="field">
-        <label class="lbl" for="f-name">Mothbox name</label>
-        <input type="text" id="f-name" data-key="name" autocomplete="off" spellcheck="false">
-        <p class="hint">Letters, numbers, hyphens and underscores only &mdash; it becomes part of folder names.</p>
-        <div class="fielderr" id="e-name"></div>
       </div>
     </section>
 
@@ -2388,8 +2388,28 @@ function loadDeviceFromSettings() {
 
 function isCustom() { return !!device && !standardById(device.deviceTypeID); }
 
+/* The box's own hardware settings, kept with the device so they travel in every photo. The firmware
+ * (mothbox_exif.py) fills in the same three from the settings again for each photo, and turns "auto"
+ * into the board it found. */
+function hardwareFields() {
+  return {
+    mothboxHardware: (getVal("hardware") || "auto").trim().toLowerCase(),
+    clockBattery: (getVal("rtc_battery") || "").trim().toLowerCase() || null,
+    gpsModule: isTrue(getVal("gps")),
+  };
+}
+
+/* A box forced to Pro (or DIY) can't be a standard DIY (or Pro) device. A customized device is left alone. */
+function matchDeviceToHardware() {
+  const hw = (getVal("hardware") || "auto").trim().toLowerCase();
+  const std = standardById(device.deviceTypeID);
+  const id = std && std.firmware && std.firmware.hardwareID;
+  if (id && (hw === "pro" || hw === "diy") && id !== hw) device = clone(guessStandardFromHardware());
+}
+
 function storeDevice(skipEl) {
   delete device.powerSources;   /* older files had a list */
+  device.customFields = Object.assign({}, device.customFields, hardwareFields());
   device.powerSource = powerForDevice();
   setVal("device_type", JSON.stringify(device));
   refresh(skipEl);
@@ -2676,6 +2696,19 @@ $("btn-devcustomize").addEventListener("click", () => {
   }
   storeDevice();
   renderDevice();
+});
+/* These settings are part of the device (these can run before the generic handlers). */
+["hardware", "rtc_battery"].forEach((key) => {
+  const el = $("f-" + key);
+  el.addEventListener("input", () => {
+    setVal(key, el.value);
+    if (key === "hardware") matchDeviceToHardware();
+    storeDevice(el);
+    renderDevice();
+  });
+});
+$("f-gps").addEventListener("click", (e) => {      /* after the button's own handler: the click bubbles up */
+  if (e.target.closest("button")) storeDevice();
 });
 $("f-devname").addEventListener("input", () => {
   device.deviceType = $("f-devname").value;
